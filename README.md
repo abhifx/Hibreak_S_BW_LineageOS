@@ -12,8 +12,9 @@ for verified hashes, properties and flashing notes).
 
 ## Release assets
 
-Raw flashable images are attached to the GitHub Release (not committed to git;
-each asset is under 2 GiB):
+Raw flashable images are attached to the
+[v1.0.0 GitHub Release](https://github.com/abhifx/Hibreak_S_BW_LineageOS/releases/tag/v1.0.0)
+(not committed to git; each asset is under 2 GiB):
 
 | Asset | Size (bytes) | What |
 |---|---:|---|
