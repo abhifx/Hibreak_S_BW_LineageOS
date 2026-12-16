@@ -1,12 +1,12 @@
 # HiBreak S BW — LineageOS 23.2 device build
 
-LineageOS 23.2 (Android 16) device build for the **original Bigme HiBreak**
+LineageOS 23.2 (Android 16) device build for the **Bigme HiBreak S BW**
 (MT6765 / Helio P35, 720×1440 mono e-ink). It is a proper device build: prebuilt
 stock vendor partition, stock kernel/dtb/dtbo in the boot image, its own product
 config, AVB test-key chain, e-ink SurfaceFlinger/HWUI changes, HiBreakParts
 settings app, and recovery-as-boot with fastbootd.
 
-**Status: final build 2026-12-16, flashed and booting on the HiBreak.** The phone
+**Status: final build 2026-12-16, flashed and booting on the HiBreak S.** The phone
 runs this image set on slot `_b` (see [docs/FINAL-BUILD-20261216.md](docs/FINAL-BUILD-20261216.md)
 for verified hashes, properties and flashing notes).
 
@@ -32,7 +32,7 @@ and `device/bigme/hibreak/tools/ims/extract-ims.py`).
 
 ## What works
 
-- **LineageOS 23.2 / Android 16** on the original HiBreak with the stock vendor
+- **LineageOS 23.2 / Android 16** on the HiBreak S with the stock vendor
   partition kept byte-identical; SELinux enforcing; unlocked test-key AVB chain.
 - **E-ink SurfaceFlinger + HWUI**: HiBreak Pro `EinkMotion` port, forced GPU
   client composition + client-target damage, cached client-target allocation for

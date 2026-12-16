@@ -1,6 +1,6 @@
 # device/bigme/hibreak
 
-LineageOS 23.2 (Android 16) device tree for the **original Bigme HiBreak**
+LineageOS 23.2 (Android 16) device tree for the **Bigme HiBreak S BW**
 (MT6765 / Helio P35, 720×1440 mono e-ink).
 
 **Status (2026-12-16): final build runs on the phone** (slot `_b`, stock vendor

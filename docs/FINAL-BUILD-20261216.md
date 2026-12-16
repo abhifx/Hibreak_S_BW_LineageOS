@@ -1,6 +1,6 @@
 # Final build — 2026-12-16
 
-Slot `_b` LineageOS 23.2 device build for the original Bigme HiBreak (MT6765,
+Slot `_b` LineageOS 23.2 device build for the Bigme HiBreak S BW (MT6765,
 720×1440 mono e-ink), with minimal GApps in `/product`.
 
 ## Verified images (release assets)
