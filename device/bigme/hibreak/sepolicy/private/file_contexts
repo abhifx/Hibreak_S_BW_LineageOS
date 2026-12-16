@@ -1,0 +1,5 @@
+# System-side Bluetooth audio HAL (bta/, hibreak_bta.te).
+/system_ext/bin/hw/android\.hardware\.audio\.service\.hibreak-bta  u:object_r:hibreak_bta_exec:s0
+
+# Out-of-process GPU gray8 helper for hwcomposer.mtk_common.so (eink/, hibreak_gray_helper.te).
+/system_ext/bin/gray_helper                                      u:object_r:hibreak_gray_helper_exec:s0

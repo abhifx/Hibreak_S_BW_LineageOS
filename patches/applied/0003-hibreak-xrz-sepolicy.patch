@@ -1,0 +1,47 @@
+diff --git a/sepolicy/hibreak/xrz.te b/sepolicy/hibreak/xrz.te
+new file mode 100644
+index 0000000..3a6f0c1
+--- /dev/null
++++ b/sepolicy/hibreak/xrz.te
+@@ -0,0 +1,23 @@
++# Original HiBreak MT6765: types expected by the stock Android 12 vendor policy.
++# The vendor references them through the 31.0 versioned attributes.
++
++system_public_prop(vendor_xrz_prop)
++type xrz_debugfs, fs_type, debugfs_type;
++type xrz_system_file, system_file_type, file_type;
++
++attribute vendor_xrz_prop_31_0;
++attribute xrz_debugfs_31_0;
++attribute xrz_system_file_31_0;
++typeattribute vendor_xrz_prop vendor_xrz_prop_31_0;
++typeattribute xrz_debugfs xrz_debugfs_31_0;
++typeattribute xrz_system_file xrz_system_file_31_0;
++
++# Platform-side readers and policy writers. The vendor composer receives the
++# matching access from the stock vendor policy through the attributes above.
++get_prop({ system_server surfaceflinger system_app }, vendor_xrz_prop)
++set_prop({ system_server surfaceflinger system_app }, vendor_xrz_prop)
++
++# init may initialize the guarded e-ink cleanup nodes in a later stage.
++allow init xrz_debugfs:dir search;
++allow init xrz_debugfs:file { w_file_perms setattr };
++
+diff --git a/sepolicy/hibreak/property_contexts b/sepolicy/hibreak/property_contexts
+new file mode 100644
+index 0000000..7d0b4a2
+--- /dev/null
++++ b/sepolicy/hibreak/property_contexts
+@@ -0,0 +1,4 @@
++# XRZ e-ink composer policy properties.
++vendor.xrz.             u:object_r:vendor_xrz_prop:s0
++persist.vendor.xrz.     u:object_r:vendor_xrz_prop:s0
++ro.vendor.xrz.          u:object_r:vendor_xrz_prop:s0
+diff --git a/sepolicy/hibreak/genfs_contexts b/sepolicy/hibreak/genfs_contexts
+new file mode 100644
+index 0000000..b29e6d3
+--- /dev/null
++++ b/sepolicy/hibreak/genfs_contexts
+@@ -0,0 +1,2 @@
++# Kernel e-ink tuning nodes.
++genfscon debugfs /eink_debug u:object_r:xrz_debugfs:s0

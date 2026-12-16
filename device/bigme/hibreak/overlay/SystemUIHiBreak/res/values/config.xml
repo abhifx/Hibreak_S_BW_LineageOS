@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- E-ink Center, Refresh, and Reading Mode tiles first + doze display state support for EinkDozeScreenOff. -->
+<resources>
+    <string name="quick_settings_tiles_default" translatable="false">custom(org.lineageos.hibreak.parts/.EinkCenterTile),custom(org.lineageos.hibreak.parts/.EinkRefreshTile),custom(org.lineageos.hibreak.parts/.EinkModeTile),internet,bt,dnd,airplane,rotation,battery,flashlight,alarm,cast,screenrecord,controls,wallet,mictoggle,cameratoggle</string>
+    <string name="quick_settings_tiles_new_default" translatable="false">custom(org.lineageos.hibreak.parts/.EinkCenterTile),custom(org.lineageos.hibreak.parts/.EinkRefreshTile),custom(org.lineageos.hibreak.parts/.EinkModeTile),internet,bt,dnd,airplane,rotation,battery,flashlight,alarm,cast,screenrecord</string>
+    <bool name="doze_display_state_supported">true</bool>
+</resources>

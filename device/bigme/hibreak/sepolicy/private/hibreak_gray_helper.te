@@ -1,0 +1,20 @@
+# Out-of-process PowerVR/GLES2 + NEON RGBA8888 -> packed gray8 helper for hwcomposer.mtk_common.so.
+type hibreak_gray_helper, domain, coredomain;
+type hibreak_gray_helper_exec, system_file_type, exec_type, file_type;
+
+init_daemon_domain(hibreak_gray_helper)
+hal_client_domain(hibreak_gray_helper, hal_graphics_allocator)
+hal_client_domain(hibreak_gray_helper, hal_graphics_composer)
+
+# Connect to hwcomposer's abstract SOCK_SEQPACKET socket (@hwcgray_hwc)
+allow hibreak_gray_helper hal_graphics_composer_server:unix_stream_socket connectto;
+
+# Exchange dma-buf / AHardwareBuffer fds with SurfaceFlinger and hal_graphics_composer_server
+allow hibreak_gray_helper { hal_graphics_composer_server surfaceflinger }:fd use;
+allow hal_graphics_composer_server hibreak_gray_helper:fd use;
+
+# PowerVR (/dev/pvr_sync, /dev/dri/renderD128) and ION / dma-buf heap access
+allow hibreak_gray_helper gpu_device:dir r_dir_perms;
+allow hibreak_gray_helper gpu_device:chr_file rw_file_perms;
+allow hibreak_gray_helper ion_device:chr_file r_file_perms;
+allow hibreak_gray_helper dmabuf_system_heap_device:chr_file r_file_perms;

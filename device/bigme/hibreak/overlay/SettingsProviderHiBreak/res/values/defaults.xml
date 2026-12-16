@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <bool name="def_screen_brightness_automatic_mode">true</bool>
+    <!-- 5.84" 720x1440 at 276 dpi: 1.15x gives comfortable e-ink legibility without excessive wrapping. -->
+    <item name="def_device_font_scale" format="float" type="dimen">1.15</item>
+</resources>

@@ -1,0 +1,3 @@
+# MediaTek's IMS service (com.mediatek.ims, shares android.uid.phone, so it runs as radio).
+system_internal_prop(mtk_ims_system_prop)
+set_prop(radio, mtk_ims_system_prop)

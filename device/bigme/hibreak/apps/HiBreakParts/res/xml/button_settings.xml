@@ -1,0 +1,59 @@
+<?xml version="1.0" encoding="utf-8"?>
+<PreferenceScreen xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <Preference
+        android:key="button_timing_note"
+        android:summary="@string/button_timing_note"
+        android:selectable="false"
+        android:persistent="false" />
+
+    <PreferenceCategory android:title="@string/button_cat_screen_on">
+        <ListPreference
+            android:key="key_f1_single"
+            android:title="@string/button_single"
+            android:entries="@array/key_action_entries"
+            android:entryValues="@array/key_action_values"
+            android:defaultValue="eink_refresh" />
+        <ListPreference
+            android:key="key_f1_double"
+            android:title="@string/button_double"
+            android:entries="@array/key_action_entries"
+            android:entryValues="@array/key_action_values"
+            android:defaultValue="open_eink_panel" />
+        <ListPreference
+            android:key="key_f1_long"
+            android:title="@string/button_long"
+            android:entries="@array/key_action_entries"
+            android:entryValues="@array/key_action_values"
+            android:defaultValue="none" />
+    </PreferenceCategory>
+
+    <PreferenceCategory android:title="@string/button_cat_screen_off">
+        <ListPreference
+            android:key="key_f1_off_single"
+            android:title="@string/button_single"
+            android:entries="@array/key_action_entries"
+            android:entryValues="@array/key_action_values"
+            android:defaultValue="none" />
+        <ListPreference
+            android:key="key_f1_off_double"
+            android:title="@string/button_double"
+            android:entries="@array/key_action_entries"
+            android:entryValues="@array/key_action_values"
+            android:defaultValue="none" />
+        <ListPreference
+            android:key="key_f1_off_long"
+            android:title="@string/button_long"
+            android:entries="@array/key_action_entries"
+            android:entryValues="@array/key_action_values"
+            android:defaultValue="none" />
+    </PreferenceCategory>
+
+    <PreferenceCategory android:title="@string/button_cat_actions">
+        <Preference
+            android:key="key_reset_defaults"
+            android:title="@string/button_reset_title"
+            android:summary="@string/button_reset_summary"
+            android:persistent="false" />
+    </PreferenceCategory>
+</PreferenceScreen>

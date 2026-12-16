@@ -1,0 +1,122 @@
+/*
+ * SPDX-License-Identifier: Apache-2.0
+ */
+package org.lineageos.hibreak.parts;
+
+import android.app.Activity;
+import android.content.ContentResolver;
+import android.content.Context;
+import android.os.Bundle;
+
+import androidx.fragment.app.DialogFragment;
+import androidx.fragment.app.Fragment;
+import androidx.preference.ListPreference;
+import androidx.preference.PreferenceFragmentCompat;
+import androidx.preference.PreferenceScreen;
+
+import java.util.List;
+import java.util.Map;
+
+/** One e-ink profile per launchable app; "Automatic" removes the choice (Reading for known
+ *  e-readers, otherwise the global profile). */
+public class AppModesFragment extends PreferenceFragmentCompat {
+    @Override
+    public void onCreatePreferences(Bundle savedInstanceState, String rootKey) {
+        Context context = requireContext();
+        PreferenceScreen screen = getPreferenceManager().createPreferenceScreen(context);
+        setPreferenceScreen(screen);
+        if (savedInstanceState != null && screen.getPreferenceCount() == 0) {
+            Fragment dialog = getParentFragmentManager()
+                    .findFragmentByTag("androidx.preference.PreferenceFragment.DIALOG");
+            if (dialog instanceof DialogFragment) {
+                ((DialogFragment) dialog).dismissAllowingStateLoss();
+            }
+        }
+
+        Context appContext = context.getApplicationContext();
+        new Thread(() -> {
+            List<AppList.App> apps = AppList.launchable(appContext);
+            Activity activity = getActivity();
+            if (activity == null) return;
+            activity.runOnUiThread(() -> {
+                if (!isAdded() || getContext() == null || activity.isFinishing()
+                        || activity.isDestroyed()) {
+                    return;
+                }
+                Context prefContext = getPreferenceManager().getContext();
+                ContentResolver cr = appContext.getContentResolver();
+                Map<String, Integer> profiles = Eink.getAppProfiles(cr);
+                for (AppList.App app : apps) {
+                    ListPreference pref = new ListPreference(prefContext);
+                    pref.setPersistent(false);
+                    pref.setKey("app_profile_" + app.packageName);
+                    pref.setTitle(app.label);
+                    pref.setIcon(app.icon);
+                    pref.setDialogTitle(app.label);
+                    pref.setEntries(R.array.app_profile_entries);
+                    pref.setEntryValues(R.array.app_profile_values);
+                    Integer own = profiles.get(app.packageName);
+                    pref.setValue(own != null ? Integer.toString(own) : "-1");
+                    // "Automatic" says what it means for this app: Reading for known e-readers.
+                    boolean reader = Eink.READING_APPS.contains(app.packageName);
+                    pref.setSummaryProvider(p -> {
+                        ListPreference lp = (ListPreference) p;
+                        if (!"-1".equals(lp.getValue())) return lp.getEntry();
+                        return prefContext.getString(reader ? R.string.app_profile_auto_reading
+                                : R.string.app_profile_auto);
+                    });
+                    pref.setOnPreferenceChangeListener((p, value) -> {
+                        if (!isAdded()) return false;
+                        Map<String, Integer> current = Eink.getAppProfiles(cr);
+                        int v = Integer.parseInt((String) value);
+                        if (v < 0) {
+                            current.remove(app.packageName);
+                        } else {
+                            current.put(app.packageName, v);
+                        }
+                        Eink.putAppProfiles(cr, current);
+                        return true;
+                    });
+                    screen.addPreference(pref);
+
+                    // Speed mode for this app (HD 256 for reading and pictures, fast modes for UI).
+                    Map<String, String> speedModes = Eink.getAppSpeedModes(cr);
+                    ListPreference speed = new ListPreference(prefContext);
+                    speed.setPersistent(false);
+                    speed.setKey("app_speed_" + app.packageName);
+                    speed.setTitle(prefContext.getString(R.string.app_speed_mode_title, app.label));
+                    speed.setDialogTitle(prefContext.getString(R.string.app_speed_mode_title,
+                            app.label));
+                    speed.setEntries(R.array.speed_mode_entries);
+                    speed.setEntryValues(R.array.speed_mode_values);
+                    String ownSpeed = speedModes.get(app.packageName);
+                    speed.setValue(ownSpeed != null ? ownSpeed : "auto");
+                    speed.setSummaryProvider(p -> {
+                        ListPreference lp = (ListPreference) p;
+                        if (!"auto".equals(lp.getValue())) return lp.getEntry();
+                        return prefContext.getString(R.string.app_speed_auto);
+                    });
+                    speed.setOnPreferenceChangeListener((p, value) -> {
+                        if (!isAdded()) return false;
+                        Map<String, String> current = Eink.getAppSpeedModes(cr);
+                        String v = (String) value;
+                        if (v == null || "auto".equals(v)) {
+                            current.remove(app.packageName);
+                        } else {
+                            current.put(app.packageName, v);
+                        }
+                        Eink.putAppSpeedModes(cr, current);
+                        return true;
+                    });
+                    screen.addPreference(speed);
+                }
+            });
+        }, "HiBreakAppProfiles").start();
+    }
+
+    @Override
+    public void onResume() {
+        super.onResume();
+        requireActivity().setTitle(R.string.eink_app_profiles);
+    }
+}

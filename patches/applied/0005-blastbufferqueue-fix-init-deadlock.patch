@@ -1,0 +1,81 @@
+diff --git a/libs/gui/BLASTBufferQueue.cpp b/libs/gui/BLASTBufferQueue.cpp
+--- a/libs/gui/BLASTBufferQueue.cpp
++++ b/libs/gui/BLASTBufferQueue.cpp
+@@ -195,38 +195,43 @@ void BLASTBufferItemConsumer::resizeFrameEventHistory(size_t newSize) {
+ }
+
+ void BLASTBufferQueue::initialize() {
+-    std::lock_guard _lock{mMutex};
+-    createBufferQueue(&mProducer, &mConsumer);
+-    mBufferItemConsumer =
+-            sp<BLASTBufferItemConsumer>::make(mProducer, mConsumer,
+-                                              GraphicBuffer::USAGE_HW_COMPOSER |
+-                                                      GraphicBuffer::USAGE_HW_TEXTURE,
+-                                              1, false, wp<BLASTBufferQueue>::fromExisting(this));
+-    // since the adapter is in the client process, set dequeue timeout
+-    // explicitly so that dequeueBuffer will block
+-    mProducer->setDequeueTimeout(std::numeric_limits<int64_t>::max());
+-
+-    auto consumerName = mName + "(BLAST Consumer)" + std::to_string(mProducerId);
+-    mQueuedBufferTrace = "QueuedBuffer - " + mName + "BLAST#" + std::to_string(mProducerId);
+-    mBufferItemConsumer->setName(String8(consumerName.c_str()));
+-    mBufferItemConsumer->setFrameAvailableListener(wp<BLASTBufferQueue>::fromExisting(this));
+-
+-    ComposerServiceAIDL::getComposerService()->getMaxAcquiredBufferCount(&mMaxAcquiredBuffers);
+-    mBufferItemConsumer->setMaxAcquiredBufferCount(mMaxAcquiredBuffers);
+-    mCurrentMaxAcquiredBufferCount = mMaxAcquiredBuffers;
+-
+-    TransactionCompletedListener::getInstance()->addQueueStallListener(
+-            [&](const std::string& reason) {
+-                std::function<void(const std::string&)> callbackCopy;
+-                {
+-                    std::unique_lock _lock{mMutex};
+-                    callbackCopy = mTransactionHangCallback;
+-                }
+-                if (callbackCopy) callbackCopy(reason);
+-            },
+-            this);
+-
+-    // safe default, most producers are expected to override this
+-    mProducer->setMaxDequeuedBufferCount(2);
++    sp<IGraphicBufferProducer> producer;
++    {
++        std::lock_guard _lock{mMutex};
++        createBufferQueue(&mProducer, &mConsumer);
++        mBufferItemConsumer = sp<BLASTBufferItemConsumer>::make(
++                mProducer, mConsumer,
++                GraphicBuffer::USAGE_HW_COMPOSER | GraphicBuffer::USAGE_HW_TEXTURE, 1, false,
++                wp<BLASTBufferQueue>::fromExisting(this));
++        // since the adapter is in the client process, set dequeue timeout
++        // explicitly so that dequeueBuffer will block
++        mProducer->setDequeueTimeout(std::numeric_limits<int64_t>::max());
++
++        auto consumerName = mName + "(BLAST Consumer)" + std::to_string(mProducerId);
++        mQueuedBufferTrace = "QueuedBuffer - " + mName + "BLAST#" + std::to_string(mProducerId);
++        mBufferItemConsumer->setName(String8(consumerName.c_str()));
++        mBufferItemConsumer->setFrameAvailableListener(wp<BLASTBufferQueue>::fromExisting(this));
++
++        ComposerServiceAIDL::getComposerService()->getMaxAcquiredBufferCount(&mMaxAcquiredBuffers);
++        mBufferItemConsumer->setMaxAcquiredBufferCount(mMaxAcquiredBuffers);
++        mCurrentMaxAcquiredBufferCount = mMaxAcquiredBuffers;
++
++        TransactionCompletedListener::getInstance()->addQueueStallListener(
++                [&](const std::string& reason) {
++                    std::function<void(const std::string&)> callbackCopy;
++                    {
++                        std::unique_lock _lock{mMutex};
++                        callbackCopy = mTransactionHangCallback;
++                    }
++                    if (callbackCopy) callbackCopy(reason);
++                },
++                this);
++
++        producer = mProducer;
++    }
++
++    // safe default, most producers are expected to override this; release mMutex first because
++    // BBQBufferQueueProducer::setMaxDequeuedBufferCount calls back into resizeFrameEventHistory.
++    producer->setMaxDequeuedBufferCount(2);
+
+     BQA_LOGV("BLASTBufferQueue created");
+ }

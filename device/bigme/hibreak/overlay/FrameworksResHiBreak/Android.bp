@@ -1,0 +1,4 @@
+runtime_resource_overlay {
+    name: "FrameworksResHiBreak",
+    system_ext_specific: true,
+}

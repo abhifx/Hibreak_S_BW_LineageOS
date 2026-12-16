@@ -1,0 +1,5 @@
+# VoLTE through MediaTek's IMS service. Turn ViLTE/ViWiFi off before RIL and ImsService start
+# because we don't ship MediaTek's vtservice and media libraries on system_ext.
+on post-fs-data
+    setprop persist.vendor.vilte_support 0
+    setprop persist.vendor.viwifi_support 0

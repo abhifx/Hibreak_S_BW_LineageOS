@@ -1,0 +1,100 @@
+<?xml version="1.0" encoding="utf-8"?>
+<PreferenceScreen xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto">
+
+    <PreferenceCategory android:title="@string/cat_eink_center">
+        <Preference
+            android:key="open_eink_center"
+            android:title="@string/open_eink_center"
+            android:summary="@string/open_eink_center_summary"
+            android:persistent="false" />
+        <SwitchPreferenceCompat
+            android:key="bubble_enabled"
+            android:title="@string/bubble_enabled"
+            android:summary="@string/bubble_enabled_summary"
+            android:defaultValue="false" />
+    </PreferenceCategory>
+
+    <PreferenceCategory android:title="@string/cat_sleep">
+        <Preference
+            android:key="sleep_screen"
+            android:title="@string/sleep_title"
+            android:summary="@string/sleep_summary"
+            android:fragment="org.lineageos.hibreak.parts.SleepScreenFragment" />
+    </PreferenceCategory>
+
+    <PreferenceCategory android:title="@string/cat_frontlight">
+        <SwitchPreferenceCompat
+            android:key="frontlight_enabled"
+            android:title="@string/frontlight_enabled"
+            android:summary="@string/frontlight_enabled_summary"
+            android:defaultValue="true" />
+        <SeekBarPreference
+            android:key="frontlight_cold"
+            android:title="@string/frontlight_cold"
+            android:max="100"
+            android:defaultValue="60"
+            android:persistent="false"
+            app:showSeekBarValue="true"
+            app:updatesContinuously="true" />
+        <SeekBarPreference
+            android:key="frontlight_warm"
+            android:title="@string/frontlight_warm"
+            android:max="100"
+            android:defaultValue="50"
+            android:persistent="false"
+            app:showSeekBarValue="true"
+            app:updatesContinuously="true" />
+    </PreferenceCategory>
+
+    <PreferenceCategory android:title="@string/cat_text">
+        <SwitchPreferenceCompat
+            android:key="text_bold"
+            android:title="@string/text_bold"
+            android:summary="@string/text_bold_summary"
+            android:persistent="false" />
+        <SwitchPreferenceCompat
+            android:key="no_animations"
+            android:title="@string/no_animations"
+            android:summary="@string/no_animations_summary"
+            android:persistent="false" />
+    </PreferenceCategory>
+
+    <PreferenceCategory android:title="@string/cat_eink">
+        <ListPreference
+            android:key="eink_profile"
+            android:title="@string/eink_profile"
+            android:entries="@array/profile_entries"
+            android:entryValues="@array/profile_values"
+            android:defaultValue="0"
+            app:useSimpleSummaryProvider="true" />
+        <ListPreference
+            android:key="eink_speed_mode"
+            android:title="@string/eink_speed_mode"
+            android:entries="@array/speed_mode_entries"
+            android:entryValues="@array/speed_mode_values"
+            android:defaultValue="auto"
+            app:useSimpleSummaryProvider="true" />
+        <Preference
+            android:key="eink_app_profiles"
+            android:title="@string/eink_app_profiles"
+            android:summary="@string/eink_app_profiles_summary"
+            android:fragment="org.lineageos.hibreak.parts.AppModesFragment" />
+        <Preference
+            android:key="eink_refresh_now"
+            android:title="@string/eink_refresh_now"
+            android:summary="@string/eink_refresh_now_summary" />
+        <SwitchPreferenceCompat
+            android:key="home_refresh"
+            android:title="@string/home_refresh"
+            android:summary="@string/home_refresh_summary"
+            android:defaultValue="true" />
+    </PreferenceCategory>
+
+    <PreferenceCategory android:title="@string/cat_keys">
+        <Preference
+            android:key="button_settings"
+            android:title="@string/button_settings_title"
+            android:fragment="org.lineageos.hibreak.parts.ButtonSettingsFragment" />
+    </PreferenceCategory>
+</PreferenceScreen>

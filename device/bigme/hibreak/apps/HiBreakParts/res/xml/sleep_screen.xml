@@ -1,0 +1,82 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Settings > Display > E-ink & front light > Sleep screen. Stored as Settings.System
+     "hibreak_<key>" through SystemSettingsStore. -->
+<PreferenceScreen xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto">
+
+    <PreferenceCategory android:title="@string/sleep_cat_photo">
+        <SwitchPreferenceCompat
+            android:key="sleep_photo"
+            android:title="@string/sleep_photo"
+            android:summary="@string/sleep_photo_summary"
+            android:defaultValue="false" />
+        <Preference
+            android:key="sleep_photo_pick"
+            android:title="@string/sleep_photo_pick"
+            android:persistent="false" />
+        <SwitchPreferenceCompat
+            android:key="sleep_photo_cycle"
+            android:title="@string/sleep_photo_cycle"
+            android:summary="@string/sleep_photo_cycle_summary"
+            android:defaultValue="true" />
+        <SwitchPreferenceCompat
+            android:key="sleep_photo_lock_wall"
+            android:title="@string/sleep_photo_lock_wall"
+            android:summary="@string/sleep_photo_lock_wall_summary"
+            android:defaultValue="true" />
+        <ListPreference
+            android:key="sleep_photo_interval"
+            android:title="@string/sleep_photo_interval"
+            android:summary="@string/sleep_photo_interval_summary"
+            android:entries="@array/sleep_interval_entries"
+            android:entryValues="@array/sleep_interval_values"
+            android:defaultValue="0" />
+        <ListPreference
+            android:key="sleep_quiet_start"
+            android:title="@string/sleep_quiet_start"
+            android:entries="@array/sleep_hour_entries"
+            android:entryValues="@array/sleep_hour_values"
+            android:defaultValue="-1" />
+        <ListPreference
+            android:key="sleep_quiet_end"
+            android:title="@string/sleep_quiet_end"
+            android:entries="@array/sleep_hour_entries"
+            android:entryValues="@array/sleep_hour_values"
+            android:defaultValue="-1" />
+        <Preference
+            android:key="sleep_photo_clear"
+            android:title="@string/sleep_photo_clear"
+            android:persistent="false" />
+    </PreferenceCategory>
+
+    <PreferenceCategory android:title="@string/sleep_cat_weather">
+        <SwitchPreferenceCompat
+            android:key="sleep_weather"
+            android:title="@string/sleep_weather"
+            android:summary="@string/sleep_weather_summary"
+            android:defaultValue="false" />
+        <Preference
+            android:key="sleep_weather_city"
+            android:title="@string/sleep_weather_city"
+            android:persistent="false" />
+        <ListPreference
+            android:key="sleep_weather_unit"
+            android:title="@string/sleep_weather_unit"
+            android:entries="@array/sleep_unit_entries"
+            android:entryValues="@array/sleep_unit_values"
+            android:persistent="false" />
+        <Preference
+            android:key="sleep_weather_source"
+            android:summary="@string/sleep_weather_source"
+            android:selectable="false"
+            android:persistent="false" />
+    </PreferenceCategory>
+
+    <PreferenceCategory android:title="@string/sleep_cat_calendar">
+        <SwitchPreferenceCompat
+            android:key="sleep_calendar"
+            android:title="@string/sleep_calendar"
+            android:summary="@string/sleep_calendar_summary"
+            android:defaultValue="true" />
+    </PreferenceCategory>
+</PreferenceScreen>

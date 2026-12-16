@@ -1,0 +1,9 @@
+cc_prebuilt_binary {
+    name: "gray_helper",
+    srcs: ["gray_helper"],
+    system_ext_specific: true,
+    check_elf_files: false,
+    strip: {
+        none: true,
+    },
+}

@@ -1,0 +1,13 @@
+diff --git a/hibreak-common.mk b/hibreak-common.mk
+index 8f7f1c2..c34f0a1 100644
+--- a/hibreak-common.mk
++++ b/hibreak-common.mk
+@@ -9,7 +9,8 @@
+ TARGET_SCREEN_WIDTH := 720
+ TARGET_SCREEN_HEIGHT := 1440
+ 
++PRODUCT_PACKAGE_OVERLAYS := device/phh/treble/bigme-eink/overlay $(PRODUCT_PACKAGE_OVERLAYS)
+ PRODUCT_SYSTEM_PROPERTIES += ro.sf.lcd_density=276
+ PRODUCT_SYSTEM_PROPERTIES += ro.hibreak.device=original_mt6765
+ PRODUCT_SYSTEM_PROPERTIES += ro.hibreak.force_client_composition=false
+ 

@@ -1,0 +1,128 @@
+# Bigme HiBreak (original, MT6765) — system properties loaded on top of the
+# stock /vendor/build.prop.
+
+# ---------------------------------------------------------------------------
+# XRZ e-ink policy defaults (stock MT6765 profile)
+# ---------------------------------------------------------------------------
+ro.vendor.xrz.phy_rotation=180
+ro.vendor.xrz.screen_type=0
+ro.vendor.xrz.display_policy_version=10
+ro.vendor.xrz.default_refresh_mode=178
+ro.vendor.xrz.default_auto_clean=1
+ro.vendor.xrz.default_anti_flicker=1
+ro.vendor.xrz.default_anti_alias=1
+ro.vendor.xrz.support_eink_animation=0
+ro.vendor.xrz.support_follow_system_rotate=1
+
+persist.vendor.xrz.fps=120
+persist.vendor.xrz.fps_high=38
+persist.vendor.xrz.fps_low=30
+
+# ---------------------------------------------------------------------------
+# Panel / composition
+# ---------------------------------------------------------------------------
+# Mono panel: no blur, no wide colour, no HDR.
+ro.sf.blurs_are_expensive=1
+ro.surface_flinger.supports_background_blur=0
+ro.surface_flinger.has_wide_color_display=false
+ro.surface_flinger.has_HDR_display=false
+
+# Explicit buffer bounds for full-layer damage + forced GPU client composition + client target damage
+debug.sf.hwc_explicit_full_damage=1
+debug.sf.force_client_composition=1
+debug.sf.hwc_client_target_damage=1
+
+# Stock values (Bigme system/build.prop). Measured: 11.4 ms average frame
+# duration / vendor cur_fps 78, vs 15.2 ms / 57-61 without them.
+debug.sf.latch_unsignaled=true
+debug.sf.auto_latch_unsignaled=false
+debug.sf.enable_gl_backpressure=0
+debug.sf.predict_hwc_composition_strategy=0
+
+# ---------------------------------------------------------------------------
+# E-ink behaviour (SF EinkMotion + SkiaRenderEngine B&W e-ink pass + Sleep screen)
+# ---------------------------------------------------------------------------
+debug.sf.eink_motion=1
+# 300 ms after the last frame, restore the resting mode and repaint once. The
+# default 700 let the kernel's queued fast frames pile up: post-scroll clearing
+# took ~3 s (measured); at 200 ms the backlog was 4 commits and the quality
+# repaint landed inside the first second.
+debug.sf.eink_motion.end_ms=300
+# The first picture after a wake or unlock in GC16 (a clean 16-level flash)
+# instead of the default FAST (0xB2, a 2-bit A2 waveform). Measured 2026-12-16:
+# FAST left the lock-screen residue as ghosting on home; GC16 clears it.
+debug.sf.eink_sleep.wake_mode=4
+# While asleep, the sleep screen's minute ticks were committed in FAST (0xB2,
+# dither=3): the Polaroid photo came out 1-bit-dithered, not with its 16 greys.
+# HD (0xB1, dither=0) is the 16-level waveform and scans only the pixels whose
+# level changes, so each minute tick costs one ~140 ms scan (vs 110 ms in FAST)
+# once a minute and the photo keeps all 16 greys (measured 2026-12-16: the tick
+# commit goes out as mode=b1,dither=0).
+debug.sf.eink_sleep.mode=0xb1
+debug.sf.dpi_override=276
+debug.sysui.keyguard_scrim_alpha=0
+debug.sysui.notification_outline_dp=2
+debug.sysui.eink_palette=1
+debug.sysui.eink_sleep=1
+debug.sf.eink_sleep=1
+debug.hwui.eink_text=1
+debug.hwui.eink_glyphs=2
+debug.hwui.eink_text_faded_alpha=70
+debug.eink.windows=1
+debug.eink.no_ripple=1
+debug.hwui.eink_no_shadow=1
+debug.eink.touch_boost_ms=250
+debug.sf.eink_enhance=100
+# 2 = the enhancement pass: continuous grey out, the vendor does the single
+# 16-level dither. 3 would quantize to 16 levels here and the vendor quantizes
+# again (measured: bands crushed to 51 with render=3, all visible with 2).
+debug.sf.eink_render=2
+debug.sf.eink.gamma_x100=200
+debug.sf.eink.gamma16_x100=180
+debug.sf.eink.fast_full=2
+debug.sf.eink_kernel_dither=1
+
+# VoLTE: MediaTek modems set up the IMS PDN only for DATA_PROFILE_IMS (2).
+ro.telephony.ims_apn_profile_id=2
+
+# ---------------------------------------------------------------------------
+# Bluetooth profiles (A2DP, HFP, AVRCP, HID, etc.)
+# ---------------------------------------------------------------------------
+bluetooth.profile.a2dp.source.enabled=true
+bluetooth.profile.asha.central.enabled=true
+bluetooth.profile.avrcp.target.enabled=true
+bluetooth.profile.bas.client.enabled=true
+bluetooth.profile.gatt.enabled=true
+bluetooth.profile.hfp.ag.enabled=true
+bluetooth.profile.hid.device.enabled=true
+bluetooth.profile.hid.host.enabled=true
+bluetooth.profile.map.server.enabled=true
+bluetooth.profile.opp.enabled=true
+bluetooth.profile.pan.nap.enabled=true
+bluetooth.profile.pan.panu.enabled=true
+bluetooth.profile.pbap.server.enabled=true
+bluetooth.profile.sap.server.enabled=true
+
+# ---------------------------------------------------------------------------
+# HWC xproc shim (hwcomposer.mtk_common.so + gray_helper)
+# ---------------------------------------------------------------------------
+debug.sf.luma_sampling=0
+vendor.debug.hwc.shim.log=1
+vendor.debug.hwc.shim.log_every=60
+vendor.debug.hwc.shim.fast=0
+vendor.debug.hwc.shim.fastconv=0
+vendor.debug.hwc.shim.rect=0
+vendor.debug.hwc.shim.mode=-1
+vendor.debug.hwc.shim.skipcopy=0
+vendor.debug.hwc.shim.fast_idle=1
+vendor.debug.hwc.shim.helper_onebit=0
+vendor.debug.hwc.shim.xproc=1
+vendor.debug.hwc.shim.xproc_vendor=1
+vendor.debug.hwc.shim.xproc_damage=0
+
+# ---------------------------------------------------------------------------
+# Bring-up: adb without a working UI
+# ---------------------------------------------------------------------------
+ro.adb.secure=0
+persist.sys.usb.config=adb
+service.adb.root=1

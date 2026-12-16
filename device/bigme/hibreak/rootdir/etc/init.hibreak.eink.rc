@@ -1,0 +1,113 @@
+# HiBreak (MT6765) e-ink: system-side setup the stock vendor composer and kernel expect.
+
+on init
+    chown system system /dev/lm3630a
+    chmod 0660 /dev/lm3630a
+
+on fs
+    chown system graphics /sys/kernel/debug/eink_debug/clean_a2
+    chown system graphics /sys/kernel/debug/eink_debug/anti_flicker
+    chown system graphics /sys/kernel/debug/eink_debug/anti_alias
+    chown system graphics /sys/kernel/debug/eink_debug/eink_animation
+    chown system graphics /sys/kernel/debug/eink_debug/global_dither
+    chmod 0660 /sys/kernel/debug/eink_debug/clean_a2
+    chmod 0660 /sys/kernel/debug/eink_debug/anti_flicker
+    chmod 0660 /sys/kernel/debug/eink_debug/anti_alias
+    chmod 0660 /sys/kernel/debug/eink_debug/eink_animation
+    chmod 0660 /sys/kernel/debug/eink_debug/global_dither
+
+on boot
+    # Panel-side anti-aliasing and double-tap wake are written once boot has
+    # completed: at `on boot` the e-ink debugfs node and the FocalTech driver are
+    # not ready yet and the writes are lost (verified after a reboot).
+
+on property:sys.boot_completed=1
+    # Panel-side anti-aliasing is a runtime knob only: the driver resets
+    # anti_alias during boot, and init's `write` takes a single value argument.
+    # Double-tap to wake: the FocalTech controller detects the gesture itself
+    # (bit 0 = double tap). Keeps the touch controller partly powered while the
+    # screen is off, so it costs a little standby battery.
+    write /sys/bus/i2c/devices/0-0038/fts_gesture_bm 1
+    write /sys/bus/i2c/devices/0-0038/fts_gesture_mode 1
+
+on boot
+    chown system system /sys/devices/platform/11009000.i2c2/i2c-2/2-0036/lm3630a_cold_light
+    chown system system /sys/devices/platform/11009000.i2c2/i2c-2/2-0036/lm3630a_warm_light
+    chmod 0660 /sys/devices/platform/11009000.i2c2/i2c-2/2-0036/lm3630a_cold_light
+    chmod 0660 /sys/devices/platform/11009000.i2c2/i2c-2/2-0036/lm3630a_warm_light
+    # Stock defaults for the XRZ composer policy
+    setprop vendor.xrz.force_global_refresh_mode -1
+    # 0xB3: the only XRZ mode this composer refreshes at ~37 ms per full-screen
+    # update (measured: 0xB2 110 ms, 0xB4 ~140 ms, A2 ~145 ms, HD256 ~140 ms).
+    setprop vendor.xrz.global_refresh_mode 179
+    setprop vendor.xrz.hwc_idle 1
+    setprop vendor.xrz.disable_eink_vsync 0
+    setprop vendor.xrz.auto_clean_enabled 1
+    setprop vendor.xrz.anti_flicker_enabled 1
+    # Stock value: a full clean every ~10 dirty updates.
+    setprop vendor.xrz.clean_frequency 10
+    # Stock SF properties (Bigme system/build.prop) + measured tuning.
+    setprop debug.sf.latch_unsignaled true
+    setprop debug.sf.auto_latch_unsignaled false
+    setprop debug.sf.enable_gl_backpressure 0
+    setprop debug.sf.predict_hwc_composition_strategy 0
+    setprop debug.sf.eink.gamma16_x100 180
+    setprop debug.sf.eink_motion.end_ms 300
+    setprop vendor.xrz.hibreak_eink_bleach 255
+    setprop vendor.xrz.hibreak_eink_crush 0
+    # The vendor composer maps only ~[0.1, 0.9] of its input onto the panel's
+    # levels (measured: bands below 51 and above 204 merge at 0/1000). Placing
+    # the render pass's 16 levels inside that window keeps them all visible.
+    setprop debug.sf.eink.out_lo_x1000 100
+    setprop debug.sf.eink.out_hi_x1000 900
+    # Enhancement pass (continuous grey); the vendor does the only 16-level dither.
+    setprop debug.sf.eink_render 2
+    # Settle tuning: return to the resting mode soon after motion (the default
+    # 700 ms delays the HD repaint) and repaint after a shorter clean hold.
+    setprop debug.sf.eink_motion.end_ms 300
+    setprop debug.sf.eink_motion.clean_hold_ms 300
+    setprop debug.sf.eink_motion.frames 2
+    # Stock XRZ contract (from the stock system/build.prop).
+    setprop vendor.xrz.enable_gpu_image_process 1
+    setprop vendor.xrz.gpu_dither 1
+    setprop vendor.xrz.regal_support 1
+    setprop vendor.xrz.disable_inputmethod_fullscreen 1
+    setprop vendor.xrz.hwc.image_smoothing_suppoort 0
+    setprop vendor.xrz.hwc.color_restoration_suppoort 1
+    setprop vendor.xrz.global_brightness_level 20
+    setprop vendor.xrz.global_color_enhance 50
+    setprop vendor.xrz.global_color_mode 1
+    setprop vendor.xrz.global_contrast 25
+    setprop vendor.xrz.global_text_enhance 0
+    setprop vendor.xrz.light_limit_level 0
+    setprop vendor.xrz.bootanimation_refresh_mode 180
+    setprop vendor.xrz.logo_refresh_mode -2147483471
+
+on property:vendor.xrz.auto_clean_enabled=1
+    write /sys/kernel/debug/eink_debug/clean_a2 1
+
+on property:vendor.xrz.auto_clean_enabled=0
+    write /sys/kernel/debug/eink_debug/clean_a2 0
+
+on property:vendor.xrz.anti_flicker_enabled=1
+    write /sys/kernel/debug/eink_debug/anti_flicker 1
+
+on property:vendor.xrz.anti_flicker_enabled=0
+    write /sys/kernel/debug/eink_debug/anti_flicker 0
+
+on property:debug.sf.eink_kernel_dither=0
+    write /sys/kernel/debug/eink_debug/global_dither 5
+
+on property:debug.sf.eink_kernel_dither=1
+    write /sys/kernel/debug/eink_debug/global_dither 0
+
+# GPU-backed RGBA8888 -> packed gray8 helper for hwcomposer.mtk_common.so (xproc).
+service hibreak-gray-helper /system_ext/bin/gray_helper --connect hwcgray_hwc
+    class main
+    user system
+    group graphics
+    task_profiles ProcessCapacityHigh HighPerformance
+
+on property:vendor.debug.hwc.shim.helper_recovery=1
+    restart hibreak-gray-helper
+    setprop vendor.debug.hwc.shim.helper_recovery 0

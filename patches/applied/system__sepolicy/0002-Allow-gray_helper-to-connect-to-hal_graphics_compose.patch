@@ -1,0 +1,30 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: hibreak <hibreak@localhost>
+Date: Sun, 13 Dec 2026 20:05:00 +0000
+Subject: [PATCH] Allow gray_helper to connect to hal_graphics_composer_server
+
+Out-of-process PowerVR/GLES2 gray_helper (/system_ext/bin/gray_helper)
+connects to @hwcgray_hwc hosted by hal_graphics_composer_server so
+hwcomposer.mtk_common.so can offload RGBA8888 -> packed gray8 conversion.
+Exempt hal_graphics_composer_server from the full_treble core->vendor
+socket connectto neverallow in private/domain.te.
+---
+ private/domain.te | 2 ++
+ 1 file changed, 2 insertions(+)
+
+diff --git a/private/domain.te b/private/domain.te
+index 7e5c1cf..a8d12c4 100644
+--- a/private/domain.te
++++ b/private/domain.te
+@@ -1012,6 +1012,8 @@ full_treble_only(`
+   }, {
+     domain
+     -coredomain
+     -socket_between_core_and_vendor_violators
++    # Out-of-process GPU gray_helper connects to @hwcgray_hwc on hal_graphics_composer_server.
++    -hal_graphics_composer_server
+   });
+ ')
+
+--
+2.43.0

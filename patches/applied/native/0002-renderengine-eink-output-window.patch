@@ -1,0 +1,84 @@
+diff --git a/libs/renderengine/include/renderengine/DisplaySettings.h b/libs/renderengine/include/renderengine/DisplaySettings.h
+index 7460c79..6512e93 100644
+--- a/libs/renderengine/include/renderengine/DisplaySettings.h
++++ b/libs/renderengine/include/renderengine/DisplaySettings.h
+@@ -134,6 +134,10 @@ struct DisplaySettings {
+     // Upper white point of einkMode 2 (1.0 preserves light UI surfaces instead of clipping >= 0.96
+     // to white) and darkening drop for its 1-px flat-to-flat light-step contour (0 = off).
+     float einkWhite16 = 1.f;
++    // Output window of einkMode 2's 16 levels (debug.sf.eink.out_lo_x1000 / out_hi_x1000):
++    // the vendor composer maps only part of its input onto the panel's levels.
++    float einkOutLo = 0.f;
++    float einkOutHi = 1.f;
+     float einkContour16 = 0.30f;
+     float einkMinTone = 1.f;
+     bool einkKnock = true;
+diff --git a/libs/renderengine/skia/SkiaRenderEngine.cpp b/libs/renderengine/skia/SkiaRenderEngine.cpp
+index 6ba293e..18d5785 100644
+--- a/libs/renderengine/skia/SkiaRenderEngine.cpp
++++ b/libs/renderengine/skia/SkiaRenderEngine.cpp
+@@ -1036,6 +1036,8 @@ static const char* const kEinkRenderHdSkSL = R"(
+     uniform half4 lv1;
+     uniform half4 lv2;
+     uniform half4 lv3;
++    uniform float outLo;
++    uniform float outHi;
+     const half3 W = half3(0.299, 0.587, 0.114);
+     half luma(float2 p) {
+         half v = dot(img.eval(p).rgb, W);
+@@ -1068,6 +1070,9 @@ static const char* const kEinkRenderHdSkSL = R"(
+             dot(lv2, step(abs(steps + 8.0 - q), near)) +
+             dot(lv3, step(abs(steps + 12.0 - q), near));
+         half v = q < 0.5 ? 0.0 : (q * 16.0 + 0.5) / 255.0;  // exact 16-level buckets for gray_helper / kernel
++        // Place the levels inside the window the vendor composer actually maps onto the
++        // panel (0..1 = unchanged). Outside it the composer clips to black or white.
++        v = outLo + v * (outHi - outLo);
+         return half4(v, v, v, 1.0);
+     }
+ )";
+@@ -1123,6 +1128,8 @@ bool SkiaRenderEngine::drawEinkRender(const DisplaySettings& display,
+         builder.uniform("lv1") = SkV4{lv[4], lv[5], lv[6], lv[7]};
+         builder.uniform("lv2") = SkV4{lv[8], lv[9], lv[10], lv[11]};
+         builder.uniform("lv3") = SkV4{lv[12], lv[13], lv[14], lv[15]};
++        builder.uniform("outLo") = std::max(0.f, std::min(1.f, display.einkOutLo));
++        builder.uniform("outHi") = std::max(0.f, std::min(1.f, display.einkOutHi));
+     } else if (display.einkMode == 1) {
+         builder.uniform("bleach") = display.einkBleach;
+         builder.uniform("crush") = display.einkCrush;
+diff --git a/services/surfaceflinger/CompositionEngine/src/Output.cpp b/services/surfaceflinger/CompositionEngine/src/Output.cpp
+index c45b99b..bd5e11b 100644
+--- a/services/surfaceflinger/CompositionEngine/src/Output.cpp
++++ b/services/surfaceflinger/CompositionEngine/src/Output.cpp
+@@ -1573,6 +1573,11 @@ struct EinkEnhance {
+     // bits 4k..4k+3); identity except for greys in FAST.
+     uint64_t levelMap = 0xFEDCBA9876543210ull;
+     float white16 = 1.f;
++    // Output window of the 16 levels (debug.sf.eink.out_lo_x1000 / out_hi_x1000). The MT6765
++    // vendor composer maps only part of its input onto the panel's levels and clips the rest;
++    // emitting into that window keeps every level visible. 0..1 = unchanged.
++    float outLo = 0.f;
++    float outHi = 1.f;
+     float contour16 = 0.30f;
+     float minTone = 1.f;
+     bool knock = true;
+@@ -1712,6 +1717,11 @@ EinkEnhance getEinkEnhance(bool trackKernelDither) {
+             c.white16 = std::max(
+                     0.5f,
+                     std::min(1.f, einkProp("debug.sf.eink.white16_x1000", 1000u, 1000.f)));
++            // Where the 16 levels are placed in the 0..1 output. The vendor composer on this
++            // panel only accepts about 0.2..0.8 as distinct levels and clips outside.
++            c.outLo = einkProp("debug.sf.eink.out_lo_x1000", 0u, 1000.f);
++            c.outHi = einkProp("debug.sf.eink.out_hi_x1000", 1000u, 1000.f);
++            if (c.outHi <= c.outLo) { c.outLo = 0.f; c.outHi = 1.f; }
+             if (fastGreys) {
+                 // Use identity map and gamma16 by default on MT6765 gray_helper (16 linear levels);
+                 // only apply fast-band overrides if debug.sf.eink.* bench properties are explicitly set.
+@@ -1868,6 +1878,8 @@ void Output::applyEinkEnhance(renderengine::DisplaySettings& settings, bool trac
+     settings.einkGamma16 = eink.gamma16;
+     settings.einkLevelMap = eink.levelMap;
+     settings.einkWhite16 = eink.white16;
++    settings.einkOutLo = eink.outLo;
++    settings.einkOutHi = eink.outHi;
+     settings.einkContour16 = eink.contour16;
+     settings.einkMinTone = eink.minTone;
+     settings.einkKnock = eink.knock;

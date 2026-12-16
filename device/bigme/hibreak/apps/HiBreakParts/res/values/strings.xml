@@ -1,0 +1,305 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">HiBreak parts</string>
+    <string name="settings_title">E-ink &amp; front light</string>
+    <string name="settings_summary">E-ink Center, dual light, sleep photo, 3-way side key</string>
+
+    <string name="tile_eink_center">E-ink Center</string>
+    <string name="tile_refresh">Refresh screen</string>
+    <string name="tile_mode">Reading mode</string>
+    <string name="tile_warmth">Cold &amp; warm</string>
+    <string name="warmth_value">%1$d%% warm</string>
+    <string name="frontlight_cold_pct">Cold light: %1$d%%</string>
+    <string name="frontlight_warm_pct">Warm light: %1$d%%</string>
+    <string name="frontlight_dual_subtitle">C %1$d%% · W %2$d%%</string>
+
+    <string name="cat_eink_center">E-ink Center</string>
+    <string name="open_eink_center">Open E-ink Center</string>
+    <string name="open_eink_center_summary">Floating quick controls for modes, ghosting and dual light</string>
+    <string name="bubble_enabled">Floating \'E\' button</string>
+    <string name="bubble_enabled_summary">Show a draggable floating button to open E-ink Center anywhere</string>
+
+    <string name="profile_default">Default: fast, for scrolling and everyday use</string>
+    <string name="profile_reading">Reading: cleaner text and pictures, a little slower</string>
+    <string name="profile_default_short">Default</string>
+    <string name="profile_reading_short">Reading</string>
+    <string name="profile_inverted">Default, colours inverted (for dark apps)</string>
+    <string name="app_profile_automatic">Automatic</string>
+    <string name="app_profile_auto">Automatic: follows the e-ink profile</string>
+    <string name="app_profile_auto_reading">Automatic: Reading (e-reader)</string>
+    <string name="app_speed_mode_title">%1$s speed mode</string>
+    <string name="app_speed_auto">Automatic: follows the profile</string>
+
+    <string name="cat_sleep">Sleep screen</string>
+    <string name="sleep_title">Sleep screen &amp; photo</string>
+    <string name="sleep_summary">Custom sleep photo, weather and next event while sleeping</string>
+    <string name="sleep_cat_photo">Sleep screen photo</string>
+    <string name="sleep_photo">Show custom photo</string>
+    <string name="sleep_photo_summary">Frames a grayscale photo above the sleep info bar</string>
+    <string name="sleep_photo_pick">Choose photos</string>
+    <string name="sleep_photo_pick_first">Choose at least one photo first</string>
+    <string name="sleep_photo_importing">Importing and processing for e-ink…</string>
+    <string name="sleep_photo_import_error">Could not import selected photo(s)</string>
+    <string name="sleep_photo_count_zero">No photos selected</string>
+    <plurals name="sleep_photo_count">
+        <item quantity="one">%1$d photo selected</item>
+        <item quantity="other">%1$d photos selected</item>
+    </plurals>
+    <plurals name="sleep_photo_imported">
+        <item quantity="one">Imported %1$d photo</item>
+        <item quantity="other">Imported %1$d photos</item>
+    </plurals>
+    <string name="sleep_photo_cycle">Cycle photos on each sleep</string>
+    <string name="sleep_photo_cycle_summary">Advance to the next selected photo when the screen turns off</string>
+    <string name="sleep_photo_lock_wall">Sync lock screen wallpaper</string>
+    <string name="sleep_photo_lock_wall_summary">Also set the active sleep photo as the lock screen wallpaper</string>
+    <string name="sleep_photo_interval">Change picture every</string>
+    <string name="sleep_photo_interval_summary">How often the sleep screen carousel advances (quiet hours pause it)</string>
+    <string name="sleep_quiet_start">Quiet hours start</string>
+    <string name="sleep_quiet_end">Quiet hours end</string>
+    <string name="sleep_photo_clear">Clear photos</string>
+    <string name="sleep_photo_clear_confirm">Remove all imported sleep screen photos?</string>
+
+    <string name="sleep_cat_weather">Weather</string>
+    <string name="sleep_weather">Show weather</string>
+    <string name="sleep_weather_summary">City, icon, temperature and condition</string>
+    <string name="sleep_weather_city">City</string>
+    <string name="sleep_weather_city_none">Not set</string>
+    <string name="sleep_weather_city_hint">Name of a city or town</string>
+    <string name="sleep_weather_search">Search</string>
+    <string name="sleep_weather_searching">Searching…</string>
+    <string name="sleep_weather_no_match">No place called “%1$s” found</string>
+    <string name="sleep_weather_error">Could not reach the weather service. Check the connection.</string>
+    <string name="sleep_weather_unit">Unit</string>
+    <string name="sleep_weather_celsius">Celsius (°C)</string>
+    <string name="sleep_weather_fahrenheit">Fahrenheit (°F)</string>
+    <string name="sleep_weather_source">Weather from Open-Meteo (open-meteo.com). The city search and, about once an hour, the city’s coordinates are sent there; nothing else.</string>
+    <string name="sleep_cat_calendar">Calendar</string>
+    <string name="sleep_calendar">Show next event</string>
+    <string name="sleep_calendar_summary">From every calendar on the phone that is set to visible</string>
+    <string name="sleep_calendar_no_title">(No title)</string>
+    <!-- Weather conditions on the sleep screen (WMO codes, Weather.condition) -->
+    <string name="weather_clear">Clear</string>
+    <string name="weather_partly_cloudy">Partly cloudy</string>
+    <string name="weather_cloudy">Cloudy</string>
+    <string name="weather_fog">Fog</string>
+    <string name="weather_drizzle">Drizzle</string>
+    <string name="weather_rain">Rain</string>
+    <string name="weather_showers">Showers</string>
+    <string name="weather_snow">Snow</string>
+    <string name="weather_thunderstorm">Thunderstorm</string>
+    <string-array name="sleep_unit_entries">
+        <item>@string/sleep_weather_celsius</item>
+        <item>@string/sleep_weather_fahrenheit</item>
+    </string-array>
+    <string-array name="sleep_unit_values">
+        <item>c</item>
+        <item>f</item>
+    </string-array>
+    <string-array name="sleep_interval_entries">
+        <item>Every sleep</item>
+        <item>Every 15 minutes</item>
+        <item>Every 30 minutes</item>
+        <item>Every hour</item>
+        <item>Every 2 hours</item>
+        <item>Every 4 hours</item>
+    </string-array>
+    <string-array name="sleep_interval_values">
+        <item>0</item>
+        <item>15</item>
+        <item>30</item>
+        <item>60</item>
+        <item>120</item>
+        <item>240</item>
+    </string-array>
+    <string-array name="sleep_hour_entries">
+        <item>Off</item>
+        <item>00:00</item>
+        <item>01:00</item>
+        <item>02:00</item>
+        <item>03:00</item>
+        <item>04:00</item>
+        <item>05:00</item>
+        <item>06:00</item>
+        <item>07:00</item>
+        <item>08:00</item>
+        <item>09:00</item>
+        <item>10:00</item>
+        <item>11:00</item>
+        <item>12:00</item>
+        <item>13:00</item>
+        <item>14:00</item>
+        <item>15:00</item>
+        <item>16:00</item>
+        <item>17:00</item>
+        <item>18:00</item>
+        <item>19:00</item>
+        <item>20:00</item>
+        <item>21:00</item>
+        <item>22:00</item>
+        <item>23:00</item>
+    </string-array>
+    <string-array name="sleep_hour_values">
+        <item>-1</item>
+        <item>0</item>
+        <item>1</item>
+        <item>2</item>
+        <item>3</item>
+        <item>4</item>
+        <item>5</item>
+        <item>6</item>
+        <item>7</item>
+        <item>8</item>
+        <item>9</item>
+        <item>10</item>
+        <item>11</item>
+        <item>12</item>
+        <item>13</item>
+        <item>14</item>
+        <item>15</item>
+        <item>16</item>
+        <item>17</item>
+        <item>18</item>
+        <item>19</item>
+        <item>20</item>
+        <item>21</item>
+        <item>22</item>
+        <item>23</item>
+    </string-array>
+
+    <string name="cat_frontlight">Front light</string>
+    <string name="frontlight_enabled">Front light</string>
+    <string name="frontlight_enabled_summary">Also adjustable from the Cold &amp; Warm bars in Quick Settings</string>
+    <string name="frontlight_cold">Cold light</string>
+    <string name="frontlight_warm">Warm light</string>
+    <string name="frontlight_warmth">Warmth</string>
+
+    <string name="cat_text">Text and motion</string>
+    <string name="text_bold">Bold text</string>
+    <string name="text_bold_summary">Heavier strokes read better on e-ink</string>
+    <string name="no_animations">No animations</string>
+    <string name="no_animations_summary">Turn off window, transition and app animations</string>
+    <string name="cat_eink">E-ink display</string>
+    <string name="eink_profile">E-ink profile</string>
+    <string name="eink_speed_mode">Speed mode (advanced)</string>
+    <string name="speed_mode_auto">Auto: follow the profile</string>
+    <string name="speed_mode_a2">A2: fastest updates, no greys</string>
+    <string name="speed_mode_hyper">Hyper: fast motion, no greys</string>
+    <string name="speed_mode_extreme">Extreme: everyday UI</string>
+    <string name="speed_mode_fast">Fast: greys, slower updates</string>
+    <string name="speed_mode_hd256">HD 256: best greys and photos, slow</string>
+    <string name="speed_mode_regal">Regal: highest quality, slowest</string>
+    <string name="eink_refresh_now">Refresh screen now</string>
+    <string name="eink_refresh_now_summary">One full refresh to clear ghosting</string>
+    <string name="home_refresh">Clean the home screen</string>
+    <string name="home_refresh_summary">Full refresh every time the launcher comes to the front</string>
+    <string name="eink_app_profiles">Profile per app</string>
+    <string name="eink_app_profiles_summary">E-readers use Reading automatically; choose for any other app</string>
+
+    <string name="cat_keys">Extra side key</string>
+    <string name="key_f1">Side key</string>
+    <string name="key_f2">Key 2 (F2)</string>
+    <string name="key_pick_app">Choose app</string>
+    <string name="button_settings_title">Side key gestures</string>
+    <string name="button_settings_summary_fmt">Single: %1$s · Double: %2$s · Long: %3$s</string>
+    <string name="button_timing_note">Single = 1 tap · Double = 2 taps within 300ms · Long = hold 700ms</string>
+    <string name="button_cat_screen_on">When screen is on</string>
+    <string name="button_cat_screen_off">When screen is off</string>
+    <string name="button_cat_actions">Defaults</string>
+    <string name="button_single">Single press</string>
+    <string name="button_double">Double press</string>
+    <string name="button_long">Long press</string>
+    <string name="button_reset_title">Reset side key defaults</string>
+    <string name="button_reset_summary">Single: Refresh screen · Double: E-ink Center · Others: Do nothing</string>
+    <string name="button_reset_done">Side key defaults restored</string>
+
+    <string name="action_none">Do nothing</string>
+    <string name="action_open_eink_panel">Open E-ink Center</string>
+    <string name="action_eink_refresh">Refresh screen</string>
+    <string name="action_eink_mode">Reading mode on/off</string>
+    <string name="action_frontlight">Front light on/off</string>
+    <string name="action_flashlight">Flashlight on/off</string>
+    <string name="action_screenshot">Screenshot</string>
+    <string name="action_camera">Open camera</string>
+    <string name="action_notifications">Open notifications</string>
+    <string name="action_home">Home</string>
+    <string name="action_back">Back</string>
+    <string name="action_recents">Recents</string>
+    <string name="action_volume_up">Volume up</string>
+    <string name="action_volume_down">Volume down</string>
+    <string name="action_app">Launch an app…</string>
+    <string name="action_app_named">Launch %1$s</string>
+
+    <string-array name="profile_entries">
+        <item>@string/profile_default</item>
+        <item>@string/profile_reading</item>
+    </string-array>
+    <string-array name="profile_values">
+        <item>0</item>
+        <item>1</item>
+    </string-array>
+    <string-array name="speed_mode_entries">
+        <item>@string/speed_mode_auto</item>
+        <item>@string/speed_mode_a2</item>
+        <item>@string/speed_mode_hyper</item>
+        <item>@string/speed_mode_extreme</item>
+        <item>@string/speed_mode_fast</item>
+        <item>@string/speed_mode_hd256</item>
+        <item>@string/speed_mode_regal</item>
+    </string-array>
+    <string-array name="speed_mode_values">
+        <item>auto</item>
+        <item>a2</item>
+        <item>hyper</item>
+        <item>extreme</item>
+        <item>fast</item>
+        <item>hd256</item>
+        <item>regal</item>
+    </string-array>
+    <string-array name="app_profile_entries">
+        <item>@string/app_profile_automatic</item>
+        <item>@string/profile_default_short</item>
+        <item>@string/profile_reading_short</item>
+        <item>@string/profile_inverted</item>
+    </string-array>
+    <string-array name="app_profile_values">
+        <item>-1</item>
+        <item>0</item>
+        <item>1</item>
+        <item>2</item>
+    </string-array>
+    <string-array name="key_action_entries">
+        <item>@string/action_none</item>
+        <item>@string/action_open_eink_panel</item>
+        <item>@string/action_eink_refresh</item>
+        <item>@string/action_eink_mode</item>
+        <item>@string/action_frontlight</item>
+        <item>@string/action_flashlight</item>
+        <item>@string/action_screenshot</item>
+        <item>@string/action_camera</item>
+        <item>@string/action_notifications</item>
+        <item>@string/action_home</item>
+        <item>@string/action_back</item>
+        <item>@string/action_recents</item>
+        <item>@string/action_volume_up</item>
+        <item>@string/action_volume_down</item>
+        <item>@string/action_app</item>
+    </string-array>
+    <string-array name="key_action_values">
+        <item>none</item>
+        <item>open_eink_panel</item>
+        <item>eink_refresh</item>
+        <item>eink_mode</item>
+        <item>frontlight</item>
+        <item>flashlight</item>
+        <item>screenshot</item>
+        <item>camera</item>
+        <item>notifications</item>
+        <item>home</item>
+        <item>back</item>
+        <item>recents</item>
+        <item>volume_up</item>
+        <item>volume_down</item>
+        <item>app</item>
+    </string-array>
+</resources>

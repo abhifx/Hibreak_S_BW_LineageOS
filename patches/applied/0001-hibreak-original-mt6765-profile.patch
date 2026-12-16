@@ -1,0 +1,55 @@
+diff --git a/hibreak-common.mk b/hibreak-common.mk
+new file mode 100644
+index 0000000..7a0f4e1
+--- /dev/null
++++ b/hibreak-common.mk
+@@ -0,0 +1,39 @@
++# Original Bigme HiBreak (MT6765) system-only GSI profile.
++# The stock Android 14 vendor remains unchanged; this image supplies only
++# system, system_ext and product content.
++
++PRODUCT_SHIPPING_API_LEVEL := 30
++PRODUCT_EXTRA_VNDK_VERSIONS := 31
++PRODUCT_COMPRESSED_APEX := false
++SYSTEM_EXT_PRIVATE_SEPOLICY_DIRS += device/phh/treble/sepolicy/hibreak
++
++TARGET_SCREEN_WIDTH := 720
++TARGET_SCREEN_HEIGHT := 1440
++
++PRODUCT_SYSTEM_PROPERTIES += ro.sf.lcd_density=276
++PRODUCT_SYSTEM_PROPERTIES += ro.hibreak.device=original_mt6765
++PRODUCT_SYSTEM_PROPERTIES += ro.hibreak.force_client_composition=false
++
++# Panel-critical values verified from the original HiBreak stock property dump.
++PRODUCT_SYSTEM_PROPERTIES += \
++    ro.vendor.xrz.phy_rotation=180 \
++    ro.vendor.xrz.screen_type=0 \
++    ro.vendor.xrz.display_policy_version=10 \
++    ro.vendor.xrz.default_refresh_mode=178 \
++    ro.vendor.xrz.default_auto_clean=1 \
++    ro.vendor.xrz.default_anti_flicker=1 \
++    ro.vendor.xrz.default_anti_alias=1 \
++    ro.vendor.xrz.support_eink_animation=0 \
++    ro.vendor.xrz.support_follow_system_rotate=1
++
++PRODUCT_SYSTEM_PROPERTIES += \
++    persist.vendor.xrz.fps=120 \
++    persist.vendor.xrz.fps_high=38 \
++    persist.vendor.xrz.fps_low=30
++
++PRODUCT_SYSTEM_PROPERTIES += \
++    vendor.xrz.disable_eink_vsync=1 \
++    vendor.xrz.hwc_idle=1 \
++    vendor.xrz.auto_clean_enabled=1 \
++    vendor.xrz.anti_flicker_enabled=1
++
+diff --git a/lineage_arm64_bvN4.mk b/lineage_arm64_bvN4.mk
+index 1990ecb..e9b6743 100644
+--- a/lineage_arm64_bvN4.mk
++++ b/lineage_arm64_bvN4.mk
+@@ -18,3 +18,5 @@ LINEAGE_BUILD := GSI
+ #EXT4
+ LINEAGE_EXTRAVERSION := -EXT4
+ PRODUCT_EXTRA_VNDK_VERSIONS += 28 29
++
++include device/phh/treble/hibreak-common.mk

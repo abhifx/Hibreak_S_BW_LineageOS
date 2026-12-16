@@ -1,0 +1,46 @@
+// Noto Sans (variable, upright and italic), the system font on this e-ink device.
+// Unmodified files from the Google Fonts repository
+// (github.com/google/fonts, ofl/notosans: NotoSans[wdth,wght].ttf and
+// NotoSans-Italic[wdth,wght].ttf), SIL Open Font License 1.1 (OFL.txt).
+//
+// Installed to /system/fonts for `sans-serif` (font_fallback.xml, fonts.xml) and
+// symlinked into /product/fonts for LineageOS's font customization (Settings and
+// SystemUI families) without duplicating the TTFs.
+//
+// Both locations matter: fonts.xml resolves these names from /system/fonts, so a
+// build that applies the e-ink fonts.xml/customization patches without shipping
+// these files leaves the `sans-serif` family with a null Typeface.  system_server
+// then dies in FontManagerService.setSystemFontMap (NPE), onBootPhase blocks on
+// the failed init future, and the watchdog kills/restarts the system forever.
+
+license {
+    name: "device_bigme_hibreak_fonts_license",
+    license_kinds: ["SPDX-license-identifier-OFL"],
+    license_text: ["OFL.txt"],
+}
+
+prebuilt_font {
+    name: "NotoSans-VF.ttf",
+    src: "NotoSans-VF.ttf",
+    licenses: ["device_bigme_hibreak_fonts_license"],
+}
+
+prebuilt_font {
+    name: "NotoSans-Italic-VF.ttf",
+    src: "NotoSans-Italic-VF.ttf",
+    licenses: ["device_bigme_hibreak_fonts_license"],
+}
+
+install_symlink {
+    name: "NotoSans-VF.ttf.product",
+    product_specific: true,
+    installed_location: "fonts/NotoSans-VF.ttf",
+    symlink_target: "/system/fonts/NotoSans-VF.ttf",
+}
+
+install_symlink {
+    name: "NotoSans-Italic-VF.ttf.product",
+    product_specific: true,
+    installed_location: "fonts/NotoSans-Italic-VF.ttf",
+    symlink_target: "/system/fonts/NotoSans-Italic-VF.ttf",
+}

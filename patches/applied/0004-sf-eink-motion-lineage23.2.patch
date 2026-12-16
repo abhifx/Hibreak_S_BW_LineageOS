@@ -1,0 +1,2238 @@
+diff --git a/libs/gui/BLASTBufferQueue.cpp b/libs/gui/BLASTBufferQueue.cpp
+index 05fbc14..135c73f 100644
+--- a/libs/gui/BLASTBufferQueue.cpp
++++ b/libs/gui/BLASTBufferQueue.cpp
+@@ -31,6 +31,9 @@
+ #include <sys/epoll.h>
+ #include <sys/eventfd.h>
+ 
++#include <atomic>
++#include <climits>
++
+ #include <gui/FrameRateUtils.h>
+ #include <gui/GLConsumer.h>
+ #include <gui/IProducerListener.h>
+@@ -1466,9 +1469,27 @@ status_t BufferReleaseReader::readBlocking(ReleaseCallbackId& outId, sp<Fence>&
+ 
+     epoll_event event{};
+     int eventCount;
++    // epoll_pwait2 needs Linux 5.11. Legacy kernels (e.g. 4.19 on MT6877 devices without kernel
++    // source) return ENOSYS, which would fail every wait and leave apps without free buffers.
++    // Fall back to epoll_wait with the timeout rounded up to whole milliseconds.
++    static std::atomic<bool> sHasEpollPwait2{true};
+     do {
+-        eventCount = epoll_pwait2(mEpollFd.get(), &event, 1 /*maxevents*/,
+-                                  timespec ? &(*timespec) : nullptr, nullptr /*sigmask*/);
++        if (sHasEpollPwait2.load(std::memory_order_relaxed)) {
++            eventCount = epoll_pwait2(mEpollFd.get(), &event, 1 /*maxevents*/,
++                                      timespec ? &(*timespec) : nullptr, nullptr /*sigmask*/);
++            if (eventCount == -1 && errno == ENOSYS) {
++                sHasEpollPwait2.store(false, std::memory_order_relaxed);
++                errno = EINTR;
++                continue;
++            }
++        } else {
++            int timeoutMs = -1;
++            if (timeout >= 0) {
++                const nsecs_t ms = timeout / 1000000 + (timeout % 1000000 != 0 ? 1 : 0);
++                timeoutMs = ms > INT_MAX ? INT_MAX : static_cast<int>(ms);
++            }
++            eventCount = epoll_wait(mEpollFd.get(), &event, 1 /*maxevents*/, timeoutMs);
++        }
+     } while (eventCount == -1 && errno == EINTR);
+ 
+     if (eventCount == -1) {
+diff --git a/libs/renderengine/include/renderengine/DisplaySettings.h b/libs/renderengine/include/renderengine/DisplaySettings.h
+index 280ec19..7460c79 100644
+--- a/libs/renderengine/include/renderengine/DisplaySettings.h
++++ b/libs/renderengine/include/renderengine/DisplaySettings.h
+@@ -68,6 +68,84 @@ struct DisplaySettings {
+     // ignore it. Some draws (e.g. screen decorations) may need it, though.
+     bool deviceHandlesColorTransform = false;
+ 
++    // E-ink (Bigme HiBreak Pro): sharpen the composed frame for a panel that shows only black
++    // and white. Each pixel looks at the darkest and lightest value around it (two rings of six
++    // taps, at einkEnhanceRadius and twice that, in pixels). Where that range is large (from
++    // einkEnhanceT1, fully at einkEnhanceT2) the pixel goes to the dark or the light side,
++    // whichever it is nearer: a glyph takes the colour of its darkest pixels, its background
++    // that of its lightest, so anti-aliased edges become hard and wide strokes stay solid
++    // (comparing with the local mean, as before, left the inside of wide grey strokes grey:
++    // "hollow" text). With a range of einkSolid1 to einkSolid2 and more, the two sides become
++    // pure black and white: text of any grey or colour is drawn solid. einkGate0/1: only where
++    // most taps sit on one of the two sides (text and lines on a flat background, not the
++    // continuous tones of a photo); einkGate1 = 0 turns that test off. Strength 0 = off.
++    // Afterwards the greys between einkBlack and einkWhite are stretched over the full range
++    // (text contrast; 0 and 1 = off). Done here and not with the colour transform, so that the
++    // enhancement still sees light hairlines that the stretch turns white.
++    float einkEnhanceStrength = 0.f;
++    float einkEnhanceRadius = 3.5f;
++    float einkEnhanceT1 = 0.04f;
++    float einkEnhanceT2 = 0.12f;
++    float einkSolid1 = 0.95f;
++    float einkSolid2 = 1.0f;
++    float einkGate0 = 0.55f;
++    float einkGate1 = 0.80f;
++    float einkBlack = 0.f;
++    float einkWhite = 1.f;
++
++    // E-ink render pass (einkRender = 3, replaces the enhancement above): the frame is turned
++    // into exactly what the panel shows, so the kernel's own dither has nothing left to do and
++    // passes it unchanged (docs/lessons-learned.md).
++    // - einkMode 0 (NORMAL): anti-aliased edges snap to the local extremes; thin strokes
++    //   (pixels whose surroundings out to 3 * einkEnhanceRadius are mostly on the other side
++    //   of the local mid level, einkMinority0/1) go to pure black or white, so text of any grey
++    //   or weight is solid while wide fills keep their tone; low-contrast steps between light
++    //   flat tones (cards, fields, separators: range einkContour0 to einkContourMax, light side
++    //   from einkContourLight) become a 1-px line, dotted below einkContourSolid; then the tone
++    //   curve and an ordered blue-noise dither to pure black and white.
++    // - einkMode 1 (FAST, motion): tone curve and dither only, cheap, still pure black and
++    //   white (the A2 waveform isn't dithered by the kernel: greys would become partial drives).
++    // - einkMode 2 (HD, CLEAN): 16 levels, 16 * level + 4, ordered dither between levels.
++    // einkMinTone: strokes lighter than this keep their tone instead (1 = every stroke solid; e.g.
++    // 0.35 leaves links of web pages grey). einkKnock: a dithered fill pixel touching a light
++    // label becomes white, so white text on grey or coloured buttons gets a clear 1-px margin.
++    // einkInvert: the frame's lightness is inverted first (per app, for apps that are always dark).
++    // Tone curve: (luma - 0.04) / 0.92, light greys from einkBleach up go to white (1 = off),
++    // greys below einkCrush to black (0 = off), then to the power einkGamma (einkGamma16 in
++    // mode 2): the panel's dot gain makes dithered greys darker than their share of white.
++    int32_t einkRender = 0;
++    int32_t einkMode = 0;
++    float einkMinority0 = 0.50f;
++    float einkMinority1 = 0.65f;
++    float einkMinSpread = 0.25f;
++    float einkContour0 = 0.03f;
++    float einkContourMax = 0.32f;
++    float einkContourLight = 0.75f;
++    float einkContourSolid = 0.10f;
++    float einkBleach = 0.76f;
++    float einkCrush = 0.36f;
++    float einkGamma = 1.25f;
++    float einkGamma16 = 1.25f;
++    // Panel level for each of the 16 steps of einkMode 2, 4 bits per step (step k in bits
++    // 4k..4k+3).
++    // Identity for HD/CLEAN; for greys in FAST (A2) a map measured on the panel skips levels
++    // that A2's proportional drives don't reach reliably.
++    uint64_t einkLevelMap = 0xFEDCBA9876543210ull;
++    // Upper white point of einkMode 2 (1.0 preserves light UI surfaces instead of clipping >= 0.96
++    // to white) and darkening drop for its 1-px flat-to-flat light-step contour (0 = off).
++    float einkWhite16 = 1.f;
++    float einkContour16 = 0.30f;
++    float einkMinTone = 1.f;
++    bool einkKnock = true;
++    bool einkInvert = false;
++    // E-ink: compose into an offscreen surface that the pass reads directly, instead of
++    // snapshotting the client target (a full-frame copy per frame). debug.sf.eink.offscreen.
++    bool einkOffscreen = true;
++
++    bool einkPass() const {
++        return einkRender >= 3 || einkEnhanceStrength > 0.f || einkBlack > 0.f || einkWhite < 1.f;
++    }
++
+     // An additional orientation flag to be applied after clipping the output.
+     // By way of example, this may be used for supporting fullscreen screenshot
+     // capture of a device in landscape while the buffer is in portrait
+@@ -116,7 +194,25 @@ static inline bool operator==(const DisplaySettings& lhs, const DisplaySettings&
+             lhs.deviceHandlesColorTransform == rhs.deviceHandlesColorTransform &&
+             lhs.orientation == rhs.orientation &&
+             lhs.targetLuminanceNits == rhs.targetLuminanceNits &&
+-            lhs.dimmingStage == rhs.dimmingStage && lhs.renderIntent == rhs.renderIntent;
++            lhs.dimmingStage == rhs.dimmingStage && lhs.renderIntent == rhs.renderIntent &&
++            lhs.einkEnhanceStrength == rhs.einkEnhanceStrength &&
++            lhs.einkEnhanceRadius == rhs.einkEnhanceRadius &&
++            lhs.einkEnhanceT1 == rhs.einkEnhanceT1 && lhs.einkEnhanceT2 == rhs.einkEnhanceT2 &&
++            lhs.einkSolid1 == rhs.einkSolid1 && lhs.einkSolid2 == rhs.einkSolid2 &&
++            lhs.einkGate0 == rhs.einkGate0 && lhs.einkGate1 == rhs.einkGate1 &&
++            lhs.einkBlack == rhs.einkBlack && lhs.einkWhite == rhs.einkWhite &&
++            lhs.einkRender == rhs.einkRender && lhs.einkMode == rhs.einkMode &&
++            lhs.einkMinority0 == rhs.einkMinority0 && lhs.einkMinority1 == rhs.einkMinority1 &&
++            lhs.einkMinSpread == rhs.einkMinSpread && lhs.einkContour0 == rhs.einkContour0 &&
++            lhs.einkContourMax == rhs.einkContourMax &&
++            lhs.einkContourLight == rhs.einkContourLight &&
++            lhs.einkContourSolid == rhs.einkContourSolid && lhs.einkBleach == rhs.einkBleach &&
++            lhs.einkCrush == rhs.einkCrush && lhs.einkGamma == rhs.einkGamma &&
++            lhs.einkGamma16 == rhs.einkGamma16 && lhs.einkLevelMap == rhs.einkLevelMap &&
++            lhs.einkWhite16 == rhs.einkWhite16 && lhs.einkContour16 == rhs.einkContour16 &&
++            lhs.einkMinTone == rhs.einkMinTone &&
++            lhs.einkKnock == rhs.einkKnock && lhs.einkInvert == rhs.einkInvert &&
++            lhs.einkOffscreen == rhs.einkOffscreen;
+ }
+ 
+ static const char* orientation_to_string(uint32_t orientation) {
+diff --git a/libs/renderengine/skia/EinkBlueNoise.h b/libs/renderengine/skia/EinkBlueNoise.h
+new file mode 100644
+index 0000000..d609480
+--- /dev/null
++++ b/libs/renderengine/skia/EinkBlueNoise.h
+@@ -0,0 +1,96 @@
++/*
++ * Copyright 2026 The LineageOS Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++#pragma once
++
++#include <cstdint>
++
++namespace android::renderengine::skia {
++
++// 64x64 blue-noise threshold map for the e-ink render pass (SkiaRenderEngine::drawEinkRender),
++// made with Ulichney's void-and-cluster method (Gaussian sigma 1.5, toroidal), ranks scaled to
++// 0..255 (each value 16 times). Ordered dithering with it keeps every pixel's output a function
++// of its own value only: a change in one place never moves the dither pattern elsewhere, which
++// on e-ink would mean extra drives and ghosting. Generated by scripts/eink-bench/noise.py.
++static constexpr int kEinkBlueNoiseSize = 64;
++static constexpr uint8_t kEinkBlueNoise[kEinkBlueNoiseSize * kEinkBlueNoiseSize] = {
++    156, 38, 75, 123, 58, 105, 5, 199, 239, 12, 121, 173, 26, 148, 42, 81, 134, 235, 2, 129, 36, 241, 102, 127, 26, 142, 101, 76, 204, 222, 174, 130, 247, 61, 210, 84, 21, 233, 154, 5, 73, 38, 244, 202, 144, 241, 209, 129, 192, 238, 170, 16, 195, 97, 55, 18, 190, 138, 58, 196, 225, 15, 216, 64,
++    108, 250, 176, 21, 207, 232, 133, 177, 110, 162, 74, 243, 215, 102, 205, 168, 58, 105, 160, 74, 184, 15, 151, 206, 72, 173, 231, 44, 136, 13, 84, 43, 17, 143, 104, 165, 193, 47, 95, 176, 210, 139, 102, 7, 87, 46, 72, 9, 148, 64, 39, 141, 241, 30, 154, 226, 104, 29, 164, 111, 36, 146, 81, 191,
++    48, 212, 142, 99, 36, 158, 83, 29, 55, 224, 37, 134, 16, 64, 238, 9, 187, 220, 45, 210, 143, 59, 221, 41, 250, 119, 23, 162, 246, 110, 152, 235, 181, 219, 28, 242, 75, 138, 251, 113, 23, 162, 54, 193, 126, 226, 111, 174, 216, 92, 122, 212, 81, 114, 206, 129, 75, 243, 207, 71, 251, 175, 128, 23,
++    164, 86, 9, 192, 224, 66, 189, 253, 96, 140, 200, 83, 181, 153, 120, 92, 144, 27, 118, 253, 94, 115, 165, 85, 2, 196, 64, 93, 188, 53, 206, 100, 72, 120, 56, 128, 10, 206, 35, 62, 227, 82, 235, 171, 32, 153, 198, 24, 53, 251, 2, 184, 50, 169, 65, 5, 180, 48, 144, 8, 94, 52, 206, 235,
++    132, 66, 237, 127, 49, 111, 147, 19, 211, 167, 6, 107, 232, 29, 196, 41, 243, 69, 172, 6, 194, 28, 236, 186, 103, 152, 219, 129, 8, 229, 33, 169, 2, 201, 176, 228, 160, 88, 181, 152, 194, 130, 15, 108, 253, 64, 97, 231, 135, 165, 106, 147, 233, 21, 248, 152, 223, 97, 124, 232, 188, 118, 12, 98,
++    177, 202, 25, 161, 181, 2, 231, 126, 44, 68, 245, 128, 56, 217, 78, 166, 206, 130, 223, 84, 52, 139, 67, 126, 46, 238, 27, 178, 79, 145, 66, 131, 253, 89, 43, 106, 29, 238, 116, 2, 95, 47, 213, 77, 139, 4, 185, 41, 80, 200, 65, 33, 194, 98, 137, 79, 35, 203, 23, 169, 65, 153, 218, 36,
++    253, 51, 117, 81, 245, 70, 201, 86, 177, 101, 190, 39, 162, 136, 1, 105, 53, 18, 100, 157, 205, 230, 170, 19, 203, 138, 55, 112, 249, 198, 104, 218, 23, 155, 135, 210, 68, 143, 50, 203, 243, 146, 179, 34, 193, 221, 156, 124, 239, 11, 225, 87, 124, 214, 46, 189, 112, 157, 85, 212, 39, 243, 77, 143,
++    4, 94, 229, 144, 36, 107, 154, 25, 220, 146, 13, 209, 90, 252, 179, 227, 153, 191, 248, 36, 116, 10, 96, 252, 76, 174, 91, 214, 41, 15, 160, 51, 187, 77, 241, 8, 184, 217, 78, 170, 26, 66, 116, 238, 87, 49, 103, 28, 173, 111, 154, 180, 59, 7, 164, 233, 19, 253, 60, 136, 114, 16, 196, 111,
++    209, 168, 189, 13, 216, 193, 52, 251, 118, 59, 239, 113, 70, 21, 119, 35, 82, 123, 63, 175, 78, 218, 151, 38, 117, 224, 24, 164, 124, 191, 87, 235, 116, 35, 172, 100, 121, 20, 253, 133, 107, 223, 163, 19, 132, 170, 249, 72, 215, 53, 21, 252, 135, 226, 102, 65, 126, 175, 1, 224, 180, 88, 164, 59,
++    132, 37, 68, 121, 89, 171, 128, 9, 81, 185, 31, 170, 149, 196, 60, 207, 240, 8, 146, 199, 28, 133, 182, 61, 193, 9, 143, 71, 240, 59, 139, 6, 206, 146, 63, 200, 47, 163, 93, 36, 190, 7, 92, 212, 62, 202, 10, 145, 190, 131, 95, 197, 35, 78, 205, 150, 41, 198, 103, 148, 50, 231, 23, 240,
++    78, 225, 158, 249, 59, 29, 233, 160, 208, 136, 97, 222, 47, 236, 132, 91, 161, 47, 222, 94, 235, 52, 106, 227, 156, 247, 107, 182, 26, 208, 108, 177, 83, 249, 18, 220, 136, 232, 62, 204, 141, 52, 246, 149, 37, 109, 230, 91, 40, 241, 70, 148, 114, 168, 22, 245, 87, 228, 68, 27, 192, 124, 101, 153,
++    8, 111, 23, 182, 140, 220, 96, 62, 38, 237, 14, 126, 85, 6, 178, 25, 189, 110, 130, 18, 160, 190, 1, 77, 33, 86, 51, 218, 92, 149, 36, 227, 53, 127, 97, 156, 79, 1, 174, 114, 229, 75, 180, 121, 196, 70, 162, 126, 19, 171, 213, 2, 234, 51, 181, 136, 10, 118, 163, 247, 81, 214, 42, 186,
++    128, 211, 82, 44, 201, 1, 116, 182, 144, 194, 73, 175, 210, 153, 103, 247, 73, 213, 57, 253, 83, 117, 243, 176, 122, 198, 134, 168, 3, 254, 72, 161, 13, 194, 171, 41, 245, 105, 212, 28, 157, 12, 100, 29, 235, 4, 185, 53, 204, 107, 60, 161, 85, 203, 104, 63, 216, 185, 46, 133, 6, 170, 70, 252,
++    51, 169, 234, 102, 127, 165, 75, 247, 18, 103, 50, 253, 29, 64, 223, 40, 140, 4, 173, 151, 31, 208, 49, 147, 216, 13, 238, 43, 117, 190, 132, 212, 109, 240, 69, 22, 187, 134, 45, 89, 251, 131, 223, 167, 85, 142, 254, 80, 226, 134, 33, 250, 120, 20, 230, 158, 35, 91, 208, 105, 236, 143, 30, 202,
++    97, 21, 148, 63, 242, 31, 216, 45, 125, 220, 159, 113, 142, 193, 122, 166, 89, 195, 101, 227, 70, 140, 96, 22, 66, 104, 153, 77, 222, 58, 20, 93, 44, 143, 206, 119, 224, 72, 165, 184, 61, 199, 38, 59, 214, 106, 41, 156, 14, 179, 74, 145, 195, 46, 130, 79, 254, 143, 18, 61, 180, 87, 117, 157,
++    75, 190, 223, 10, 179, 91, 145, 198, 171, 84, 5, 202, 92, 13, 54, 236, 20, 217, 44, 123, 12, 194, 238, 164, 225, 182, 28, 200, 99, 176, 156, 233, 183, 4, 87, 48, 153, 10, 237, 115, 17, 104, 150, 189, 130, 23, 199, 122, 94, 235, 209, 9, 93, 174, 217, 5, 169, 114, 227, 196, 38, 220, 15, 239,
++    132, 41, 106, 137, 207, 57, 108, 23, 63, 228, 40, 243, 69, 174, 205, 111, 149, 65, 181, 244, 158, 110, 39, 79, 129, 50, 246, 138, 9, 242, 35, 74, 127, 221, 169, 251, 101, 205, 37, 141, 214, 241, 83, 8, 245, 75, 224, 171, 60, 36, 108, 164, 65, 245, 102, 59, 189, 32, 73, 152, 121, 167, 54, 207,
++    7, 246, 167, 80, 28, 254, 161, 233, 139, 117, 184, 151, 125, 225, 37, 78, 252, 130, 26, 88, 59, 218, 174, 19, 205, 113, 87, 172, 63, 118, 145, 203, 54, 106, 31, 192, 62, 131, 84, 193, 69, 46, 176, 112, 163, 50, 141, 1, 249, 197, 131, 232, 39, 142, 27, 205, 134, 237, 99, 3, 251, 80, 105, 179,
++    69, 120, 217, 49, 184, 127, 3, 87, 191, 15, 97, 53, 20, 100, 161, 1, 189, 98, 169, 207, 7, 131, 95, 253, 150, 1, 228, 39, 215, 188, 84, 24, 246, 162, 80, 145, 18, 222, 172, 2, 159, 125, 229, 34, 212, 94, 190, 115, 71, 150, 22, 84, 186, 214, 111, 160, 86, 46, 171, 208, 136, 22, 229, 147,
++    95, 197, 22, 149, 102, 224, 69, 210, 50, 250, 165, 217, 188, 241, 139, 211, 55, 227, 42, 147, 240, 188, 67, 43, 184, 74, 162, 134, 100, 15, 235, 175, 136, 8, 206, 120, 239, 44, 110, 253, 90, 22, 195, 66, 132, 17, 239, 40, 180, 98, 220, 56, 121, 19, 71, 243, 10, 220, 114, 61, 183, 48, 200, 33,
++    160, 56, 234, 85, 193, 39, 152, 173, 115, 33, 81, 131, 67, 42, 85, 114, 177, 19, 123, 76, 105, 27, 221, 137, 103, 211, 28, 250, 55, 157, 113, 43, 93, 228, 57, 179, 76, 154, 202, 59, 218, 142, 100, 248, 156, 201, 81, 161, 228, 14, 192, 166, 253, 147, 177, 52, 189, 146, 28, 244, 87, 155, 110, 248,
++    1, 173, 133, 13, 247, 123, 23, 92, 236, 145, 203, 6, 230, 157, 16, 248, 70, 151, 235, 203, 51, 154, 170, 17, 237, 50, 123, 191, 78, 204, 222, 67, 192, 116, 35, 218, 10, 103, 30, 129, 170, 44, 180, 5, 56, 112, 30, 138, 61, 125, 45, 105, 5, 89, 224, 129, 98, 74, 197, 131, 10, 217, 65, 127,
++    223, 92, 211, 69, 157, 54, 228, 188, 14, 63, 175, 120, 91, 181, 200, 127, 34, 95, 185, 4, 112, 245, 84, 120, 197, 90, 171, 21, 148, 6, 129, 27, 161, 254, 141, 89, 168, 245, 191, 83, 12, 238, 72, 122, 217, 236, 174, 96, 250, 208, 155, 233, 67, 194, 40, 22, 236, 163, 42, 228, 97, 170, 30, 186,
++    43, 116, 27, 182, 107, 200, 78, 136, 109, 212, 46, 245, 32, 108, 56, 226, 167, 210, 60, 135, 174, 35, 213, 58, 5, 144, 219, 110, 244, 91, 172, 234, 104, 1, 61, 204, 118, 46, 145, 224, 115, 209, 149, 190, 85, 18, 52, 187, 7, 77, 24, 120, 214, 135, 169, 110, 206, 2, 120, 178, 53, 140, 242, 80,
++    201, 254, 139, 45, 237, 4, 169, 35, 254, 157, 83, 138, 221, 151, 3, 79, 140, 17, 251, 86, 223, 73, 147, 183, 249, 75, 38, 59, 198, 32, 208, 47, 76, 188, 156, 26, 227, 69, 17, 166, 52, 96, 24, 41, 168, 132, 211, 147, 110, 197, 172, 94, 31, 58, 244, 82, 142, 66, 254, 82, 210, 14, 105, 150,
++    20, 159, 73, 215, 87, 145, 221, 60, 95, 8, 196, 21, 70, 207, 186, 241, 103, 41, 121, 161, 12, 196, 25, 130, 105, 159, 230, 180, 139, 70, 119, 150, 215, 129, 242, 107, 172, 136, 200, 78, 242, 135, 197, 252, 100, 226, 71, 32, 238, 46, 139, 248, 183, 153, 12, 222, 46, 193, 151, 31, 116, 189, 227, 60,
++    184, 103, 10, 176, 121, 25, 113, 194, 176, 129, 229, 161, 105, 34, 123, 51, 176, 220, 191, 55, 109, 242, 94, 46, 211, 22, 122, 8, 100, 167, 240, 14, 95, 34, 53, 83, 11, 249, 100, 31, 179, 1, 70, 157, 57, 9, 117, 166, 90, 209, 64, 1, 80, 200, 125, 99, 174, 17, 104, 230, 159, 74, 38, 125,
++    85, 240, 197, 56, 247, 162, 47, 239, 74, 33, 115, 57, 175, 234, 82, 156, 21, 75, 142, 234, 35, 152, 175, 227, 66, 197, 88, 250, 216, 25, 56, 182, 232, 168, 199, 220, 181, 41, 123, 208, 152, 109, 231, 122, 204, 144, 233, 186, 15, 154, 127, 219, 110, 43, 216, 68, 237, 135, 202, 62, 7, 245, 169, 219,
++    50, 130, 34, 143, 76, 208, 98, 14, 143, 199, 249, 88, 212, 11, 137, 254, 199, 115, 5, 90, 204, 124, 76, 19, 137, 166, 35, 149, 76, 201, 137, 115, 68, 6, 138, 119, 65, 154, 225, 58, 83, 215, 45, 18, 179, 35, 85, 52, 254, 102, 38, 238, 177, 148, 16, 162, 32, 86, 47, 177, 122, 92, 141, 14,
++    208, 166, 231, 107, 3, 186, 134, 232, 165, 53, 1, 141, 44, 189, 107, 30, 62, 229, 186, 164, 61, 11, 252, 190, 98, 239, 57, 188, 109, 43, 246, 88, 214, 159, 99, 25, 233, 92, 7, 140, 25, 186, 161, 94, 244, 107, 213, 137, 74, 193, 162, 20, 91, 54, 251, 194, 118, 217, 248, 144, 211, 34, 187, 109,
++    70, 20, 82, 158, 219, 62, 37, 83, 109, 218, 180, 99, 157, 68, 219, 167, 98, 134, 43, 244, 107, 210, 140, 49, 117, 1, 211, 131, 12, 175, 150, 19, 39, 189, 250, 47, 204, 165, 192, 254, 103, 233, 67, 134, 49, 165, 3, 181, 26, 215, 118, 66, 206, 136, 101, 73, 151, 3, 103, 22, 74, 231, 61, 252,
++    122, 201, 181, 46, 119, 254, 171, 206, 23, 67, 123, 228, 24, 246, 127, 50, 208, 17, 154, 77, 27, 174, 84, 160, 227, 73, 171, 93, 225, 71, 197, 235, 123, 65, 144, 85, 114, 18, 74, 126, 40, 147, 15, 223, 190, 76, 119, 230, 95, 48, 144, 228, 184, 11, 231, 34, 187, 62, 168, 195, 114, 157, 4, 146,
++    30, 98, 243, 13, 147, 94, 17, 127, 151, 245, 34, 199, 79, 175, 5, 89, 242, 179, 113, 218, 130, 232, 40, 16, 199, 151, 45, 254, 30, 118, 50, 102, 168, 228, 1, 185, 240, 148, 52, 211, 178, 86, 203, 116, 28, 250, 146, 61, 167, 241, 6, 84, 42, 113, 163, 211, 124, 240, 88, 227, 41, 179, 91, 223,
++    170, 50, 129, 211, 65, 196, 231, 48, 185, 93, 163, 52, 144, 106, 195, 151, 33, 66, 197, 2, 56, 192, 115, 247, 102, 24, 124, 190, 156, 214, 142, 14, 80, 207, 54, 132, 36, 171, 226, 111, 3, 246, 59, 155, 100, 43, 201, 16, 126, 196, 103, 173, 244, 145, 54, 93, 17, 48, 140, 26, 128, 244, 55, 196,
++    74, 235, 155, 85, 33, 165, 110, 76, 215, 5, 117, 236, 17, 217, 61, 234, 109, 140, 86, 252, 145, 90, 168, 67, 142, 223, 83, 60, 4, 89, 244, 182, 34, 151, 103, 220, 76, 99, 26, 69, 163, 128, 185, 11, 217, 177, 89, 223, 38, 70, 138, 212, 28, 78, 198, 252, 179, 155, 220, 68, 207, 106, 16, 135,
++    25, 101, 1, 180, 223, 135, 11, 248, 137, 59, 209, 179, 97, 133, 39, 162, 13, 210, 44, 163, 31, 219, 13, 186, 49, 202, 163, 235, 113, 167, 64, 204, 119, 253, 192, 24, 178, 247, 200, 144, 232, 33, 79, 237, 137, 63, 114, 155, 180, 254, 18, 58, 121, 169, 0, 128, 72, 108, 192, 5, 172, 80, 163, 220,
++    187, 210, 121, 250, 51, 99, 187, 40, 169, 84, 153, 32, 69, 254, 185, 79, 226, 176, 125, 236, 103, 63, 129, 230, 97, 10, 134, 40, 210, 21, 131, 43, 92, 11, 66, 128, 155, 7, 121, 53, 91, 214, 109, 49, 166, 25, 240, 9, 77, 108, 151, 187, 236, 101, 215, 43, 230, 27, 90, 235, 138, 45, 254, 113,
++    34, 159, 67, 27, 146, 74, 205, 121, 222, 14, 243, 110, 204, 3, 146, 117, 30, 96, 66, 7, 180, 202, 156, 34, 120, 244, 71, 183, 84, 240, 178, 222, 141, 166, 236, 45, 93, 225, 38, 192, 167, 20, 202, 125, 188, 87, 204, 124, 229, 46, 217, 88, 39, 148, 67, 187, 140, 167, 57, 117, 204, 14, 151, 60,
++    134, 234, 93, 198, 173, 237, 21, 63, 98, 141, 191, 49, 130, 91, 219, 55, 247, 198, 152, 224, 116, 48, 250, 75, 170, 195, 25, 151, 124, 54, 104, 17, 75, 214, 108, 181, 208, 71, 141, 110, 255, 62, 154, 0, 248, 37, 145, 57, 193, 160, 5, 131, 205, 16, 249, 114, 9, 211, 244, 32, 182, 97, 215, 86,
++    6, 208, 44, 123, 8, 109, 154, 229, 179, 29, 77, 226, 174, 40, 190, 159, 16, 130, 43, 84, 22, 142, 93, 2, 218, 51, 107, 232, 200, 32, 158, 249, 190, 56, 3, 135, 25, 241, 174, 10, 82, 134, 231, 100, 74, 213, 104, 176, 29, 99, 247, 63, 178, 83, 163, 48, 78, 101, 149, 73, 125, 49, 239, 174,
++    64, 183, 140, 243, 78, 214, 36, 128, 53, 202, 119, 154, 13, 242, 72, 111, 88, 180, 233, 164, 209, 187, 228, 114, 135, 158, 88, 8, 68, 226, 133, 89, 37, 149, 202, 79, 159, 57, 100, 219, 197, 23, 182, 54, 172, 123, 9, 243, 81, 138, 199, 112, 33, 234, 126, 224, 197, 176, 20, 220, 162, 195, 26, 111,
++    251, 99, 23, 161, 57, 184, 93, 240, 159, 0, 251, 58, 102, 142, 26, 209, 239, 61, 9, 121, 68, 28, 57, 178, 37, 199, 249, 179, 110, 166, 12, 183, 120, 226, 96, 252, 117, 193, 32, 150, 48, 117, 221, 28, 147, 234, 67, 153, 219, 51, 17, 150, 212, 98, 19, 144, 34, 120, 60, 248, 2, 82, 133, 155,
++    37, 76, 222, 107, 200, 144, 15, 73, 209, 106, 81, 170, 198, 224, 124, 167, 41, 139, 215, 93, 251, 158, 103, 240, 81, 17, 60, 131, 38, 216, 79, 239, 63, 20, 165, 45, 12, 230, 128, 71, 237, 160, 85, 111, 192, 46, 204, 26, 113, 188, 231, 78, 172, 57, 191, 71, 242, 206, 91, 143, 105, 207, 56, 217,
++    192, 123, 175, 6, 42, 255, 123, 177, 33, 136, 222, 18, 42, 87, 64, 3, 200, 106, 177, 35, 136, 195, 9, 127, 209, 146, 221, 96, 194, 148, 49, 105, 207, 129, 187, 73, 212, 168, 89, 181, 4, 206, 63, 247, 13, 97, 130, 177, 89, 162, 39, 131, 0, 252, 155, 106, 7, 165, 44, 188, 32, 235, 171, 10,
++    147, 236, 52, 137, 229, 97, 56, 219, 152, 52, 185, 122, 240, 161, 189, 255, 82, 152, 18, 234, 80, 48, 226, 62, 171, 113, 33, 168, 0, 255, 124, 17, 157, 34, 241, 101, 141, 54, 22, 246, 102, 141, 33, 125, 158, 216, 72, 255, 9, 61, 239, 95, 218, 119, 37, 209, 132, 80, 219, 124, 157, 73, 119, 92,
++    29, 68, 203, 84, 168, 26, 194, 111, 12, 234, 70, 96, 148, 29, 112, 133, 47, 225, 64, 202, 108, 155, 183, 95, 19, 244, 77, 229, 63, 90, 203, 176, 232, 84, 150, 0, 192, 112, 216, 132, 45, 196, 173, 229, 55, 184, 37, 139, 207, 118, 197, 145, 24, 187, 87, 237, 57, 177, 24, 255, 14, 200, 48, 247,
++    105, 183, 16, 114, 213, 149, 72, 245, 90, 167, 193, 5, 209, 59, 232, 15, 185, 95, 166, 128, 4, 247, 31, 139, 205, 45, 158, 129, 188, 32, 141, 71, 52, 116, 213, 62, 249, 32, 163, 67, 224, 88, 18, 79, 109, 0, 235, 91, 156, 21, 77, 175, 49, 69, 161, 11, 142, 230, 113, 64, 100, 143, 215, 167,
++    133, 224, 155, 248, 49, 3, 180, 140, 29, 125, 45, 248, 109, 171, 78, 216, 146, 29, 238, 42, 189, 73, 118, 219, 86, 182, 104, 14, 214, 112, 243, 7, 221, 185, 24, 173, 127, 86, 201, 11, 149, 120, 249, 154, 213, 128, 170, 60, 223, 44, 249, 105, 205, 227, 122, 195, 99, 45, 203, 163, 184, 38, 81, 0,
++    55, 90, 31, 75, 132, 106, 220, 58, 200, 227, 155, 83, 137, 38, 198, 102, 56, 119, 210, 82, 143, 225, 51, 168, 6, 66, 248, 149, 54, 170, 96, 161, 131, 42, 98, 146, 231, 47, 108, 234, 181, 37, 191, 66, 42, 195, 30, 107, 185, 126, 160, 4, 137, 90, 21, 250, 31, 153, 81, 6, 242, 123, 228, 189,
++    243, 119, 210, 163, 194, 237, 38, 87, 115, 9, 64, 213, 18, 237, 153, 0, 250, 160, 13, 106, 173, 18, 102, 146, 232, 122, 199, 27, 82, 231, 36, 201, 79, 252, 207, 69, 8, 189, 139, 78, 57, 106, 6, 137, 240, 83, 149, 246, 12, 82, 215, 64, 240, 41, 169, 72, 182, 222, 132, 212, 51, 94, 27, 153,
++    40, 175, 8, 57, 93, 16, 150, 171, 244, 188, 102, 169, 120, 187, 71, 130, 182, 68, 194, 242, 58, 202, 255, 29, 188, 40, 97, 221, 134, 186, 67, 15, 152, 110, 20, 166, 122, 221, 26, 255, 164, 203, 231, 172, 98, 20, 209, 69, 138, 198, 34, 114, 186, 149, 214, 125, 101, 59, 24, 107, 142, 173, 205, 75,
++    98, 229, 145, 255, 182, 118, 208, 70, 25, 142, 42, 255, 55, 92, 30, 221, 44, 94, 138, 38, 126, 156, 67, 89, 133, 62, 173, 154, 0, 108, 246, 126, 225, 53, 192, 236, 86, 51, 177, 98, 15, 131, 73, 48, 225, 121, 169, 47, 233, 98, 173, 229, 15, 96, 53, 6, 229, 160, 239, 192, 70, 252, 15, 135,
++    191, 24, 111, 68, 29, 222, 51, 134, 226, 80, 206, 13, 152, 230, 195, 113, 166, 234, 23, 215, 96, 2, 176, 211, 228, 11, 250, 74, 49, 202, 159, 43, 175, 94, 137, 33, 157, 111, 206, 147, 42, 213, 115, 26, 150, 187, 7, 111, 159, 22, 58, 133, 80, 203, 246, 144, 196, 41, 88, 11, 155, 43, 117, 221,
++    51, 82, 207, 133, 158, 86, 175, 2, 99, 166, 122, 183, 106, 22, 143, 81, 8, 199, 152, 74, 185, 236, 112, 46, 148, 101, 191, 118, 227, 94, 23, 78, 216, 8, 244, 75, 186, 2, 68, 243, 89, 158, 241, 195, 80, 56, 253, 213, 76, 195, 242, 155, 36, 166, 118, 24, 70, 112, 183, 129, 227, 198, 65, 148,
++    246, 162, 7, 232, 42, 245, 112, 193, 238, 30, 61, 241, 77, 210, 58, 251, 127, 48, 108, 246, 53, 141, 23, 82, 201, 21, 164, 32, 138, 177, 241, 119, 147, 201, 58, 125, 214, 233, 133, 30, 188, 62, 4, 105, 221, 135, 95, 35, 144, 118, 2, 104, 216, 61, 186, 90, 215, 158, 248, 30, 79, 108, 4, 183,
++    34, 115, 181, 99, 196, 16, 63, 143, 45, 217, 159, 6, 130, 168, 31, 180, 213, 90, 171, 12, 125, 210, 165, 231, 124, 72, 242, 58, 217, 9, 66, 190, 30, 107, 168, 19, 99, 49, 165, 116, 224, 137, 178, 40, 164, 20, 201, 173, 54, 221, 183, 71, 255, 14, 136, 236, 51, 0, 139, 55, 208, 172, 237, 94,
++    132, 218, 50, 73, 148, 124, 213, 85, 185, 116, 95, 198, 44, 230, 108, 72, 148, 27, 222, 191, 36, 91, 62, 180, 39, 152, 205, 112, 88, 160, 129, 48, 231, 80, 252, 138, 178, 85, 202, 16, 53, 83, 251, 127, 65, 238, 112, 10, 246, 89, 31, 140, 176, 114, 37, 200, 106, 178, 219, 97, 122, 22, 141, 71,
++    10, 157, 250, 26, 223, 167, 33, 253, 11, 71, 140, 248, 86, 153, 205, 0, 241, 54, 113, 69, 147, 253, 109, 19, 237, 95, 3, 182, 40, 251, 199, 100, 152, 5, 198, 43, 218, 25, 247, 102, 157, 195, 12, 213, 90, 184, 139, 79, 158, 122, 207, 50, 92, 212, 162, 80, 150, 32, 72, 239, 156, 42, 228, 204,
++    188, 101, 82, 178, 109, 55, 95, 174, 150, 225, 20, 170, 25, 62, 126, 96, 173, 133, 233, 164, 199, 4, 216, 136, 194, 50, 126, 214, 146, 77, 16, 221, 184, 124, 65, 155, 114, 76, 183, 140, 230, 37, 115, 150, 47, 27, 219, 60, 196, 19, 230, 153, 7, 238, 60, 20, 250, 123, 198, 14, 185, 88, 165, 57,
++    125, 211, 17, 135, 232, 0, 203, 126, 41, 191, 55, 120, 222, 187, 245, 21, 197, 76, 12, 44, 86, 128, 54, 172, 77, 159, 243, 64, 27, 120, 169, 60, 31, 91, 239, 13, 226, 133, 59, 0, 72, 174, 96, 236, 204, 167, 104, 233, 39, 179, 108, 75, 193, 110, 132, 218, 183, 93, 47, 138, 64, 255, 116, 32,
++    234, 150, 47, 186, 65, 149, 242, 69, 109, 237, 81, 205, 101, 36, 143, 52, 225, 159, 104, 212, 181, 238, 101, 31, 228, 15, 104, 178, 226, 203, 96, 245, 136, 209, 164, 104, 176, 35, 241, 211, 125, 199, 55, 21, 76, 128, 0, 149, 90, 135, 58, 249, 28, 175, 44, 85, 10, 164, 234, 208, 103, 7, 218, 79,
++    24, 69, 245, 116, 212, 90, 29, 184, 16, 160, 137, 3, 163, 71, 178, 89, 119, 31, 251, 138, 22, 68, 207, 145, 119, 201, 39, 134, 86, 11, 148, 45, 181, 77, 25, 56, 205, 87, 160, 101, 28, 248, 159, 135, 191, 255, 66, 184, 242, 11, 204, 164, 91, 141, 232, 201, 145, 61, 113, 27, 154, 194, 139, 178,
++    203, 166, 94, 13, 40, 172, 130, 222, 99, 213, 39, 252, 127, 229, 11, 209, 151, 65, 172, 50, 115, 158, 8, 247, 88, 63, 156, 255, 55, 165, 233, 112, 3, 224, 126, 255, 142, 14, 191, 49, 147, 83, 12, 220, 97, 40, 118, 216, 52, 156, 116, 42, 217, 4, 67, 117, 36, 215, 178, 75, 244, 39, 54, 99,
++    3, 132, 225, 194, 154, 249, 77, 47, 146, 65, 195, 92, 56, 189, 112, 246, 24, 193, 92, 226, 201, 81, 177, 48, 190, 223, 5, 186, 117, 30, 68, 197, 93, 158, 37, 183, 115, 67, 218, 121, 230, 182, 115, 60, 172, 19, 162, 84, 28, 100, 225, 73, 128, 179, 255, 161, 88, 238, 0, 131, 92, 170, 121, 239,
++};
++
++} // namespace android::renderengine::skia
+diff --git a/libs/renderengine/skia/SkiaRenderEngine.cpp b/libs/renderengine/skia/SkiaRenderEngine.cpp
+index daa0ecc..d9a2c9c 100644
+--- a/libs/renderengine/skia/SkiaRenderEngine.cpp
++++ b/libs/renderengine/skia/SkiaRenderEngine.cpp
+@@ -35,6 +35,7 @@
+ #include <SkMatrix.h>
+ #include <SkPaint.h>
+ #include <SkPath.h>
++#include <SkPixmap.h>
+ #include <SkPoint.h>
+ #include <SkPoint3.h>
+ #include <SkRRect.h>
+@@ -73,6 +74,7 @@
+ 
+ #include "Cache.h"
+ #include "ColorSpaces.h"
++#include "EinkBlueNoise.h"
+ #include "ShaderCache.h"
+ #include "compat/SkiaGpuContext.h"
+ #include "filters/BlurFilter.h"
+@@ -780,6 +782,382 @@ private:
+     AutoBackendTexture::CleanupManager& mMgr;
+ };
+ 
++// E-ink enhancement, see DisplaySettings::einkEnhanceStrength. One pass over the composed frame.
++static const char* const kEinkEnhanceSkSL = R"(
++    uniform shader img;
++    uniform float r;
++    uniform float t1;
++    uniform float t2;
++    uniform float s1;
++    uniform float s2;
++    uniform float g0;
++    uniform float g1;
++    uniform float strength;
++    uniform float black;
++    uniform float white;
++    const half3 W = half3(0.299, 0.587, 0.114);
++    half luma(float2 p) { return dot(img.eval(p).rgb, W); }
++    half onSide(half t, half lo, half hi, half e) { return (t - lo <= e || hi - t <= e) ? 1.0 : 0.0; }
++    half4 main(float2 xy) {
++        half4 c = img.eval(xy);
++        half l = dot(c.rgb, W);
++        half a0 = luma(xy + r * float2(1.0, 0.0));
++        half a1 = luma(xy + r * float2(0.5, 0.866));
++        half a2 = luma(xy + r * float2(-0.5, 0.866));
++        half a3 = luma(xy + r * float2(-1.0, 0.0));
++        half a4 = luma(xy + r * float2(-0.5, -0.866));
++        half a5 = luma(xy + r * float2(0.5, -0.866));
++        half b0 = luma(xy + r * float2(1.732, 1.0));
++        half b1 = luma(xy + r * float2(0.0, 2.0));
++        half b2 = luma(xy + r * float2(-1.732, 1.0));
++        half b3 = luma(xy + r * float2(-1.732, -1.0));
++        half b4 = luma(xy + r * float2(0.0, -2.0));
++        half b5 = luma(xy + r * float2(1.732, -1.0));
++        half lo = min(min(min(min(a0, a1), min(a2, a3)), min(min(a4, a5), min(b0, b1))),
++                      min(min(min(b2, b3), min(b4, b5)), l));
++        half hi = max(max(max(max(a0, a1), max(a2, a3)), max(max(a4, a5), max(b0, b1))),
++                      max(max(max(b2, b3), max(b4, b5)), l));
++        half spread = hi - lo;
++        half s = smoothstep(t1, t2, spread) * strength;
++        if (g1 > 0.0 && s > 0.0) {
++            half e = 0.25 * spread;
++            half n = onSide(l, lo, hi, e) + onSide(a0, lo, hi, e) + onSide(a1, lo, hi, e) +
++                     onSide(a2, lo, hi, e) + onSide(a3, lo, hi, e) + onSide(a4, lo, hi, e) +
++                     onSide(a5, lo, hi, e) + onSide(b0, lo, hi, e) + onSide(b1, lo, hi, e) +
++                     onSide(b2, lo, hi, e) + onSide(b3, lo, hi, e) + onSide(b4, lo, hi, e) +
++                     onSide(b5, lo, hi, e);
++            s *= smoothstep(g0, g1, n / 13.0);
++        }
++        half full = smoothstep(s1, s2, spread);
++        half target = l < 0.5 * (lo + hi) ? lo * (1.0 - full) : hi + (1.0 - hi) * full;
++        half en = mix(l, target, s);
++        return half4(saturate((c.rgb + (en - l) - black) / (white - black)), c.a);
++    }
++)";
++
++bool SkiaRenderEngine::drawEinkEnhance(const DisplaySettings& display,
++                                       const sk_sp<SkImage>& frame, SkCanvas* canvas) {
++    SFTRACE_CALL();
++    static const sk_sp<SkRuntimeEffect> sEffect = [] {
++        auto [effect, error] = SkRuntimeEffect::MakeForShader(SkString(kEinkEnhanceSkSL));
++        if (!effect) ALOGE("e-ink enhance shader: %s", error.c_str());
++        return effect;
++    }();
++    if (!sEffect || !frame) return false;
++    SkRuntimeShaderBuilder builder(sEffect);
++    builder.child("img") = frame->makeShader(SkTileMode::kClamp, SkTileMode::kClamp,
++                                             SkSamplingOptions(SkFilterMode::kNearest));
++    builder.uniform("r") = display.einkEnhanceRadius;
++    builder.uniform("t1") = display.einkEnhanceT1;
++    builder.uniform("t2") = std::max(display.einkEnhanceT2, display.einkEnhanceT1 + 0.001f);
++    builder.uniform("s1") = display.einkSolid1;
++    builder.uniform("s2") = std::max(display.einkSolid2, display.einkSolid1 + 0.001f);
++    builder.uniform("g0") = display.einkGate0;
++    builder.uniform("g1") = display.einkGate1 > 0.f
++            ? std::max(display.einkGate1, display.einkGate0 + 0.001f)
++            : 0.f;
++    builder.uniform("strength") = std::min(display.einkEnhanceStrength, 1.f);
++    builder.uniform("black") = display.einkBlack;
++    builder.uniform("white") = std::max(display.einkWhite, display.einkBlack + 0.01f);
++    SkPaint paint;
++    paint.setShader(builder.makeShader());
++    paint.setBlendMode(SkBlendMode::kSrc);
++    SkAutoCanvasRestore restore(canvas, true);
++    canvas->resetMatrix();
++    canvas->drawPaint(paint);
++    return true;
++}
++
++// E-ink render pass, see DisplaySettings::einkRender. One pass over the composed frame; its
++// output is exactly what the panel shows (pure black/white, or 16 levels in einkMode 2).
++// Split into three specialized SkRuntimeEffects (full NORMAL/IME, cheap FAST scroll, 16-level HD)
++// so Mali-G68 doesn't carry the full pass's register footprint while scrolling.
++// Prototype and scores: scripts/eink-bench (variants.py render_v3).
++static const char* const kEinkRenderSkSL = R"(
++    uniform shader img;
++    uniform shader noise;
++    uniform float r;
++    uniform float t1;
++    uniform float t2;
++    uniform float g0;
++    uniform float g1;
++    uniform float m0;
++    uniform float m1;
++    uniform float ms;
++    uniform float c0;
++    uniform float cmax;
++    uniform float clight;
++    uniform float csolid;
++    uniform float bleach;
++    uniform float crush;
++    uniform float gamma;
++    uniform float strength;
++    uniform float mtone;
++    uniform float knock;
++    uniform float invert;
++    const half3 W = half3(0.299, 0.587, 0.114);
++    half luma(float2 p) {
++        half v = dot(img.eval(p).rgb, W);
++        return invert > 0.5 ? 1.0 - v : v;  // per-app inversion for apps that are always dark
++    }
++    half onSide(half t, half lo, half hi, half e) {
++        return (t - lo <= e || hi - t <= e) ? 1.0 : 0.0;
++    }
++    half other(half t, half mid, bool dark) {
++        return dark ? (t > mid ? 1.0 : 0.0) : (t < mid ? 1.0 : 0.0);
++    }
++    half tone(half y) {
++        half t = saturate((y - 0.04) / 0.92);
++        if (bleach < 1.0) {
++            t = mix(t, 1.0, smoothstep(bleach, bleach + 0.10, y));
++        }
++        if (crush > 0.0) {
++            t *= smoothstep(crush * 0.6, crush, y);
++        }
++        return t <= 0.0 ? 0.0 : pow(t, gamma);
++    }
++    half4 main(float2 xy) {
++        half l = luma(xy);
++        // the map holds round(rank / 16) as 0..255: thresholds strictly inside (0, 1)
++        half th = (noise.eval(xy).r * 255.0 + 0.5) / 256.0;
++        half a0 = luma(xy + r * float2(1.0, 0.0));
++        half a1 = luma(xy + r * float2(0.5, 0.866));
++        half a2 = luma(xy + r * float2(-0.5, 0.866));
++        half a3 = luma(xy + r * float2(-1.0, 0.0));
++        half a4 = luma(xy + r * float2(-0.5, -0.866));
++        half a5 = luma(xy + r * float2(0.5, -0.866));
++        half b0 = luma(xy + r * float2(1.732, 1.0));
++        half b1 = luma(xy + r * float2(0.0, 2.0));
++        half b2 = luma(xy + r * float2(-1.732, 1.0));
++        half b3 = luma(xy + r * float2(-1.732, -1.0));
++        half b4 = luma(xy + r * float2(0.0, -2.0));
++        half b5 = luma(xy + r * float2(1.732, -1.0));
++        half lo = min(min(min(min(a0, a1), min(a2, a3)), min(min(a4, a5), min(b0, b1))), min(min(min(b2, b3), min(b4, b5)), l));
++        half hi = max(max(max(max(a0, a1), max(a2, a3)), max(max(a4, a5), max(b0, b1))), max(max(max(b2, b3), max(b4, b5)), l));
++        half spread = hi - lo;
++        half mid = 0.5 * (lo + hi);
++        half e = 0.25 * spread;
++        half n = 1.0 + onSide(a0, lo, hi, e) + onSide(a1, lo, hi, e) + onSide(a2, lo, hi, e) +
++                   onSide(a3, lo, hi, e) + onSide(a4, lo, hi, e) + onSide(a5, lo, hi, e) +
++                   onSide(b0, lo, hi, e) + onSide(b1, lo, hi, e) + onSide(b2, lo, hi, e) +
++                   onSide(b3, lo, hi, e) + onSide(b4, lo, hi, e) + onSide(b5, lo, hi, e);
++        half gate = g1 > 0.0 ? smoothstep(g0, g1, n / 13.0) : 1.0;
++        bool dark = l < mid;
++        // anti-aliased edges to the nearer local extreme
++        half s = smoothstep(t1, t2, spread) * gate * strength;
++        half y = mix(l, dark ? lo : hi, s);
++        // thin strokes (mostly surrounded by the other side) to pure black or white;
++        // skip the 6 outer-ring fetches on flat/photo pixels where push is guaranteed 0
++        half push = 0.0;
++        if (spread > ms * 0.6 && gate > 0.0 && !(dark && lo > mtone)) {
++            half k0 = luma(xy + r * float2(2.598, 1.5));
++            half k1 = luma(xy + r * float2(0.0, 3.0));
++            half k2 = luma(xy + r * float2(-2.598, 1.5));
++            half k3 = luma(xy + r * float2(-2.598, -1.5));
++            half k4 = luma(xy + r * float2(0.0, -3.0));
++            half k5 = luma(xy + r * float2(2.598, -1.5));
++            half o = other(a0, mid, dark) + other(a1, mid, dark) + other(a2, mid, dark) +
++                       other(a3, mid, dark) + other(a4, mid, dark) + other(a5, mid, dark) +
++                       other(b0, mid, dark) + other(b1, mid, dark) + other(b2, mid, dark) +
++                       other(b3, mid, dark) + other(b4, mid, dark) + other(b5, mid, dark) +
++                       other(k0, mid, dark) + other(k1, mid, dark) + other(k2, mid, dark) +
++                       other(k3, mid, dark) + other(k4, mid, dark) + other(k5, mid, dark);
++            push = smoothstep(m0, m1, o / 18.0) * smoothstep(ms * 0.6, ms, spread) * gate *
++                    strength;
++            y = mix(y, dark ? 0.0 : 1.0, push);
++        }
++        bool line = false;
++        bool knocked = false;
++        if (dark) {
++            bool wantContour = spread >= c0 && spread < cmax && hi >= clight;
++            // gate > 0.5 keeps knockout off high-contrast edges inside photos
++            bool wantKnock = knock > 0.5 && push < 0.5 && spread >= ms && gate > 0.5;
++            if (wantContour || wantKnock) {
++                half n4 = max(max(luma(xy + float2(1.0, 0.0)), luma(xy - float2(1.0, 0.0))),
++                              max(luma(xy + float2(0.0, 1.0)), luma(xy - float2(0.0, 1.0))));
++                if (n4 >= mid) {
++                    // low-contrast steps between light flat tones: a 1-px line on the darker
++                    // side (dotted below csolid)
++                    if (wantContour) {
++                        float2 ip = floor(xy);
++                        line = spread >= csolid || mod(ip.x + ip.y, 2.0) < 0.5;
++                    }
++                    // a dithered fill pixel touching a light label: clear 1-px margin
++                    knocked = wantKnock;
++                }
++            }
++        }
++        half t = line ? 0.0 : tone(y);
++        if (knocked && t > 0.0 && t < 1.0) {
++            t = 1.0;
++        }
++        half v = t > th ? 1.0 : 0.0;
++        return half4(v, v, v, 1.0);
++    }
++)";
++
++static const char* const kEinkRenderFastSkSL = R"(
++    uniform shader img;
++    uniform shader noise;
++    uniform float bleach;
++    uniform float crush;
++    uniform float gamma;
++    uniform float invert;
++    const half3 W = half3(0.299, 0.587, 0.114);
++    half4 main(float2 xy) {
++        half y = dot(img.eval(xy).rgb, W);
++        if (invert > 0.5) y = 1.0 - y;
++        half th = (noise.eval(xy).r * 255.0 + 0.5) / 256.0;
++        half t = saturate((y - 0.04) / 0.92);
++        if (bleach < 1.0) {
++            t = mix(t, 1.0, smoothstep(bleach, bleach + 0.10, y));
++        }
++        if (crush > 0.0) {
++            t *= smoothstep(crush * 0.6, crush, y);
++        }
++        t = t <= 0.0 ? 0.0 : pow(t, gamma);
++        half v = t > th ? 1.0 : 0.0;
++        return half4(v, v, v, 1.0);
++    }
++)";
++
++static const char* const kEinkRenderHdSkSL = R"(
++    uniform shader img;
++    uniform shader noise;
++    uniform float gamma16;
++    uniform float white16;
++    uniform float c0;
++    uniform float cmax;
++    uniform float clight;
++    uniform float cdrop;
++    uniform float invert;
++    // panel level per step: lv0 = steps 0-3, ..., lv3 = steps 12-15 (DisplaySettings::einkLevelMap)
++    uniform half4 lv0;
++    uniform half4 lv1;
++    uniform half4 lv2;
++    uniform half4 lv3;
++    const half3 W = half3(0.299, 0.587, 0.114);
++    half luma(float2 p) {
++        half v = dot(img.eval(p).rgb, W);
++        return invert > 0.5 ? 1.0 - v : v;
++    }
++    half4 main(float2 xy) {
++        half l = luma(xy);
++        half th = (noise.eval(xy).r * 255.0 + 0.5) / 256.0;
++        half span = max(white16 - 0.04, 0.1);
++        half t = saturate((l - 0.04) / span);
++        t = t <= 0.0 ? 0.0 : pow(t, gamma16);
++        if (cdrop > 0.0) {
++            half n0 = luma(xy + float2(1.0, 0.0));
++            half n1 = luma(xy - float2(1.0, 0.0));
++            half n2 = luma(xy + float2(0.0, 1.0));
++            half n3 = luma(xy - float2(0.0, 1.0));
++            half nmax = max(max(n0, n1), max(n2, n3));
++            half nmin = min(min(n0, n1), min(n2, n3));
++            half diff = nmax - l;
++            // 1-px contour on flat-to-flat light steps (bubbles, cards, doodles, keys);
++            // (l - nmin) < diff * 0.5 keeps it off smooth photo gradients and AA text fringes.
++            if (diff >= c0 && diff < cmax && nmax >= clight && (l - nmin) < diff * 0.5) {
++                t = min(t, max(0.25, t - cdrop));
++            }
++        }
++        half q = clamp(floor(t * 15.0 + th), 0.0, 15.0);
++        const half4 steps = half4(0.0, 1.0, 2.0, 3.0);
++        const half4 near = half4(0.5);
++        q = dot(lv0, step(abs(steps - q), near)) + dot(lv1, step(abs(steps + 4.0 - q), near)) +
++            dot(lv2, step(abs(steps + 8.0 - q), near)) +
++            dot(lv3, step(abs(steps + 12.0 - q), near));
++        half v = q < 0.5 ? 0.0 : (q * 16.0 + 0.5) / 255.0;  // exact 16-level buckets for gray_helper / kernel
++        return half4(v, v, v, 1.0);
++    }
++)";
++
++bool SkiaRenderEngine::drawEinkRender(const DisplaySettings& display,
++                                      const sk_sp<SkImage>& frame, SkCanvas* canvas) {
++    SFTRACE_CALL();
++    static const sk_sp<SkRuntimeEffect> sEffectFull = [] {
++        auto [effect, error] = SkRuntimeEffect::MakeForShader(SkString(kEinkRenderSkSL));
++        if (!effect) ALOGE("e-ink render shader: %s", error.c_str());
++        return effect;
++    }();
++    static const sk_sp<SkRuntimeEffect> sEffectFast = [] {
++        auto [effect, error] = SkRuntimeEffect::MakeForShader(SkString(kEinkRenderFastSkSL));
++        if (!effect) ALOGE("e-ink fast shader: %s", error.c_str());
++        return effect;
++    }();
++    static const sk_sp<SkRuntimeEffect> sEffectHd = [] {
++        auto [effect, error] = SkRuntimeEffect::MakeForShader(SkString(kEinkRenderHdSkSL));
++        if (!effect) ALOGE("e-ink hd shader: %s", error.c_str());
++        return effect;
++    }();
++    static const sk_sp<SkImage> sNoise = [] {
++        const SkImageInfo info = SkImageInfo::Make(kEinkBlueNoiseSize, kEinkBlueNoiseSize,
++                                                   kGray_8_SkColorType, kOpaque_SkAlphaType);
++        return SkImages::RasterFromPixmapCopy(
++                SkPixmap(info, kEinkBlueNoise, static_cast<size_t>(kEinkBlueNoiseSize)));
++    }();
++    const sk_sp<SkRuntimeEffect>& effect = display.einkMode >= 2 ? sEffectHd
++            : display.einkMode == 1                              ? sEffectFast
++                                                                 : sEffectFull;
++    if (!effect || !sNoise || !frame) return false;
++    SkRuntimeShaderBuilder builder(effect);
++    builder.child("img") = frame->makeShader(SkTileMode::kClamp, SkTileMode::kClamp,
++                                             SkSamplingOptions(SkFilterMode::kNearest));
++    // a data texture: no colour conversion, no filtering
++    builder.child("noise") = sNoise->makeRawShader(SkTileMode::kRepeat, SkTileMode::kRepeat,
++                                                   SkSamplingOptions(SkFilterMode::kNearest));
++    builder.uniform("invert") = display.einkInvert ? 1.f : 0.f;
++    if (display.einkMode >= 2) {
++        builder.uniform("gamma16") = std::max(display.einkGamma16, 0.1f);
++        builder.uniform("white16") = std::max(0.5f, std::min(1.f, display.einkWhite16));
++        builder.uniform("c0") = display.einkContour0;
++        builder.uniform("cmax") = display.einkContourMax;
++        builder.uniform("clight") = display.einkContourLight;
++        builder.uniform("cdrop") =
++                std::max(0.f, std::min(1.f, display.einkContour16));
++        float lv[16];
++        for (int k = 0; k < 16; k++) {
++            lv[k] = static_cast<float>((display.einkLevelMap >> (4 * k)) & 0xFu);
++        }
++        builder.uniform("lv0") = SkV4{lv[0], lv[1], lv[2], lv[3]};
++        builder.uniform("lv1") = SkV4{lv[4], lv[5], lv[6], lv[7]};
++        builder.uniform("lv2") = SkV4{lv[8], lv[9], lv[10], lv[11]};
++        builder.uniform("lv3") = SkV4{lv[12], lv[13], lv[14], lv[15]};
++    } else if (display.einkMode == 1) {
++        builder.uniform("bleach") = display.einkBleach;
++        builder.uniform("crush") = display.einkCrush;
++        builder.uniform("gamma") = std::max(display.einkGamma, 0.1f);
++    } else {
++        builder.uniform("r") = display.einkEnhanceRadius;
++        builder.uniform("t1") = display.einkEnhanceT1;
++        builder.uniform("t2") = std::max(display.einkEnhanceT2, display.einkEnhanceT1 + 0.001f);
++        builder.uniform("g0") = display.einkGate0;
++        builder.uniform("g1") = display.einkGate1 > 0.f
++                ? std::max(display.einkGate1, display.einkGate0 + 0.001f)
++                : 0.f;
++        builder.uniform("m0") = display.einkMinority0;
++        builder.uniform("m1") = std::max(display.einkMinority1, display.einkMinority0 + 0.001f);
++        builder.uniform("ms") = std::max(display.einkMinSpread, 0.001f);
++        builder.uniform("c0") = display.einkContour0;
++        builder.uniform("cmax") = display.einkContourMax;
++        builder.uniform("clight") = display.einkContourLight;
++        builder.uniform("csolid") = display.einkContourSolid;
++        builder.uniform("bleach") = display.einkBleach;
++        builder.uniform("crush") = display.einkCrush;
++        builder.uniform("gamma") = std::max(display.einkGamma, 0.1f);
++        builder.uniform("strength") = std::min(display.einkEnhanceStrength, 1.f);
++        builder.uniform("mtone") = display.einkMinTone;
++        builder.uniform("knock") = display.einkKnock ? 1.f : 0.f;
++    }
++    SkPaint paint;
++    paint.setShader(builder.makeShader());
++    paint.setBlendMode(SkBlendMode::kSrc);
++    SkAutoCanvasRestore restore(canvas, true);
++    canvas->resetMatrix();
++    canvas->drawPaint(paint);
++    return true;
++}
++
+ void SkiaRenderEngine::drawLayersInternal(
+         const std::shared_ptr<std::promise<FenceResult>>&& resultPromise,
+         const DisplaySettings& display, const std::vector<LayerSettings>& layers,
+@@ -867,6 +1245,21 @@ void SkiaRenderEngine::drawLayersInternal(
+         }
+     }
+ 
++    // E-ink: the e-ink pass reads the composed frame and writes the client target. Composed into
++    // an offscreen surface (the scratch texture comes from Skia's pool, as for blur), the pass
++    // reads it as it is; a snapshot of the client target itself costs a full-frame copy every
++    // frame, since Skia copies a surface before drawing into it while an image of it is alive.
++    // With a blur composition layer the frame ends on the client target: snapshot there.
++    if (display.einkPass() && display.einkOffscreen && blurCompositionLayer == nullptr) {
++        sk_sp<SkSurface> offscreen = dstSurface->makeSurface(dstSurface->imageInfo());
++        if (offscreen) {
++            activeSurface = std::move(offscreen);
++            canvas = mCapture->tryOffscreenCapture(activeSurface.get(), &offscreenCaptureState);
++        } else {
++            ALOGW("e-ink: no offscreen surface, composing into the client target");
++        }
++    }
++
+     AutoSaveRestore surfaceAutoSaveRestore(canvas);
+ 
+     if (mRenderDocCaptureNextFrame) {
+@@ -1352,6 +1745,27 @@ void SkiaRenderEngine::drawLayersInternal(
+     }
+ 
+     surfaceAutoSaveRestore.restore();
++
++    if (display.einkPass()) {
++        const bool offscreen = activeSurface != dstSurface;
++        if (offscreen && CC_UNLIKELY(mCapture->isCaptureRunning())) {
++            uint64_t id = mCapture->endOffscreenCapture(&offscreenCaptureState);
++            dstCanvas->drawAnnotation(SkRect::Make(dstCanvas->imageInfo().dimensions()),
++                                      String8::format("SurfaceID|%" PRIu64, id).c_str(), nullptr);
++        }
++        sk_sp<SkImage> frame = offscreen ? activeSurface->makeTemporaryImage()
++                                         : dstSurface->makeImageSnapshot();
++        const bool drawn = display.einkRender >= 3 ? drawEinkRender(display, frame, dstCanvas)
++                                                   : drawEinkEnhance(display, frame, dstCanvas);
++        if (!drawn && offscreen && frame) {
++            // No pass: the composed frame must still reach the client target.
++            SkPaint paint;
++            paint.setBlendMode(SkBlendMode::kSrc);
++            dstCanvas->drawImage(frame, 0, 0, SkSamplingOptions(), &paint);
++        }
++        activeSurface = dstSurface;
++    }
++
+     mCapture->endCapture();
+ 
+     LOG_ALWAYS_FATAL_IF(activeSurface != dstSurface);
+diff --git a/libs/renderengine/skia/SkiaRenderEngine.h b/libs/renderengine/skia/SkiaRenderEngine.h
+index 26fab27..b88b5e7 100644
+--- a/libs/renderengine/skia/SkiaRenderEngine.h
++++ b/libs/renderengine/skia/SkiaRenderEngine.h
+@@ -156,6 +156,12 @@ private:
+     void initCanvas(SkCanvas* canvas, const DisplaySettings& display);
+     void drawShadow(SkCanvas* canvas, const SkRRect& casterRRect,
+                     const ShadowSettings& shadowSettings);
++    // Both draw the pass over the whole canvas from `frame`, the composed picture; false when
++    // nothing was drawn (the effect failed to compile).
++    bool drawEinkEnhance(const DisplaySettings& display, const sk_sp<SkImage>& frame,
++                         SkCanvas* canvas);
++    bool drawEinkRender(const DisplaySettings& display, const sk_sp<SkImage>& frame,
++                        SkCanvas* canvas);
+     void drawLayersInternal(const std::shared_ptr<std::promise<FenceResult>>&& resultPromise,
+                             const DisplaySettings& display,
+                             const std::vector<LayerSettings>& layers,
+diff --git a/services/surfaceflinger/Android.bp b/services/surfaceflinger/Android.bp
+index d39f7ad..0e94828 100644
+--- a/services/surfaceflinger/Android.bp
++++ b/services/surfaceflinger/Android.bp
+@@ -186,6 +186,7 @@ filegroup {
+     srcs: [
+         "DisplayHardware/AidlComposerHal.cpp",
+         "DisplayHardware/ComposerHal.cpp",
++        "DisplayHardware/EinkMotion.cpp",
+         "DisplayHardware/FramebufferSurface.cpp",
+         "DisplayHardware/HWC2.cpp",
+         "DisplayHardware/HWComposer.cpp",
+diff --git a/services/surfaceflinger/CompositionEngine/include/compositionengine/RenderSurface.h b/services/surfaceflinger/CompositionEngine/include/compositionengine/RenderSurface.h
+index 02cea0d..3278a16 100644
+--- a/services/surfaceflinger/CompositionEngine/include/compositionengine/RenderSurface.h
++++ b/services/surfaceflinger/CompositionEngine/include/compositionengine/RenderSurface.h
+@@ -18,6 +18,7 @@
+ 
+ #include <renderengine/ExternalTexture.h>
+ #include <ui/Fence.h>
++#include <ui/Region.h>
+ #include <ui/GraphicTypes.h>
+ #include <ui/Size.h>
+ #include <utils/Errors.h>
+@@ -88,6 +89,10 @@ public:
+     // which will fire when the buffer is ready for consumption.
+     virtual void queueBuffer(base::unique_fd readyFence, float hdrSdrRatio) = 0;
+ 
++    // Damage of the next queued buffer, in buffer coordinates (top-left origin). Optional:
++    // without it the whole buffer counts as damaged.
++    virtual void setBufferDamage(const Region& /*damage*/) {}
++
+     // Called after the HWC calls are made to present the display
+     virtual void onPresentDisplayCompleted() = 0;
+ 
+diff --git a/services/surfaceflinger/CompositionEngine/include/compositionengine/impl/Output.h b/services/surfaceflinger/CompositionEngine/include/compositionengine/impl/Output.h
+index 5a4cfcd..ca66e2d 100644
+--- a/services/surfaceflinger/CompositionEngine/include/compositionengine/impl/Output.h
++++ b/services/surfaceflinger/CompositionEngine/include/compositionengine/impl/Output.h
+@@ -145,6 +145,10 @@ protected:
+     bool getSkipColorTransform() const override;
+     compositionengine::Output::FrameFences presentFrame() override;
+     void executeCommands() override {}
++    // E-ink (Bigme HiBreak Pro): fills in the enhancement settings from the properties.
++    static void applyEinkEnhance(renderengine::DisplaySettings&, bool trackKernelDither = false,
++                               int32_t* outDamagePad = nullptr);
++    mutable int32_t mLastEinkDamagePad = 0;
+     virtual renderengine::DisplaySettings generateClientCompositionDisplaySettings(
+             const std::shared_ptr<renderengine::ExternalTexture>& buffer) const;
+     std::vector<LayerFE::LayerSettings> generateClientCompositionRequests(
+diff --git a/services/surfaceflinger/CompositionEngine/include/compositionengine/impl/RenderSurface.h b/services/surfaceflinger/CompositionEngine/include/compositionengine/impl/RenderSurface.h
+index 202145e..31bbca3 100644
+--- a/services/surfaceflinger/CompositionEngine/include/compositionengine/impl/RenderSurface.h
++++ b/services/surfaceflinger/CompositionEngine/include/compositionengine/impl/RenderSurface.h
+@@ -61,6 +61,7 @@ public:
+     std::shared_ptr<renderengine::ExternalTexture> dequeueBuffer(
+             base::unique_fd* bufferFence) override;
+     void queueBuffer(base::unique_fd readyFence, float hdrSdrRatio) override;
++    void setBufferDamage(const Region& damage) override;
+     void onPresentDisplayCompleted() override;
+     bool supportsCompositionStrategyPrediction() const override;
+ 
+@@ -82,6 +83,7 @@ private:
+     std::vector<std::shared_ptr<renderengine::ExternalTexture>> mTextureCache;
+     // Current texture being rendered into
+     std::shared_ptr<renderengine::ExternalTexture> mTexture;
++    std::optional<Region> mBufferDamage;
+     const sp<DisplaySurface> mDisplaySurface;
+     ui::Size mSize;
+     const size_t mMaxTextureCacheSize;
+diff --git a/services/surfaceflinger/CompositionEngine/src/Output.cpp b/services/surfaceflinger/CompositionEngine/src/Output.cpp
+index 6809295..1609ee6 100644
+--- a/services/surfaceflinger/CompositionEngine/src/Output.cpp
++++ b/services/surfaceflinger/CompositionEngine/src/Output.cpp
+@@ -54,7 +54,11 @@
+ // TODO(b/129481165): remove the #pragma below and fix conversion issues
+ #pragma clang diagnostic pop // ignored "-Wconversion"
+ 
++#include <android-base/parseint.h>
+ #include <android-base/properties.h>
++#include <sys/system_properties.h>
++#include <cmath>
++#include <mutex>
+ #include <ui/DebugUtils.h>
+ #include <ui/HdrCapabilities.h>
+ 
+@@ -1340,6 +1344,32 @@ void Output::finishFrame(GpuCompositionResult&& result) {
+         setHintSessionGpuFence(
+                 std::make_unique<FenceTime>(sp<Fence>::make(dup(optReadyFence->get()))));
+     }
++    // Tell the composer which part of the client target changed. Partial-update panels (MT6877
++    // e-ink HWC on the Bigme HiBreak Pro) then refresh only that area instead of the whole screen.
++    static const bool kClientTargetDamage =
++            base::GetBoolProperty("debug.sf.hwc_client_target_damage", false);
++    if (kClientTargetDamage) {
++        Region dirty = outputState.transform.transform(getDirtyRegion());
++        // The e-ink pass reads a neighbourhood around each pixel, so pixels next to a change
++        // change too. Without them in the damage a partial panel update leaves their old values
++        // as a fringe around the changed area.
++        const int32_t pad =
++                getDisplayIdVariant().and_then(asPhysicalDisplayId) ? mLastEinkDamagePad : 0;
++        if (pad > 0) {
++            Region padded;
++            for (const Rect& r : dirty) {
++                if (!r.isValid()) {
++                    padded = Region(outputState.framebufferSpace.getBoundsAsRect());
++                    break;
++                }
++                if (r.isEmpty()) continue;
++                padded.orSelf(Rect(r.left - pad, r.top - pad, r.right + pad, r.bottom + pad));
++            }
++            dirty = padded;
++        }
++        mRenderSurface->setBufferDamage(
++                dirty.intersect(outputState.framebufferSpace.getBoundsAsRect()));
++    }
+     // swap buffers (presentation)
+     mRenderSurface->queueBuffer(std::move(*optReadyFence), getHdrSdrRatio(buffer));
+ }
+@@ -1504,6 +1534,266 @@ std::optional<base::unique_fd> Output::composeSurfaces(
+     return base::unique_fd(fence->dup());
+ }
+ 
++namespace {
++
++// E-ink enhancement and contrast (renderengine::DisplaySettings::einkEnhanceStrength), from
++// properties so they can be tuned on the device: debug.sf.eink_enhance (strength in percent, 0 = off) and
++// debug.sf.eink_enhance.{radius_x10,t1_x1000,t2_x1000,solid1_x1000,solid2_x1000,
++// gate0_x1000,gate1_x1000}. Only while the composer's refresh mode
++// is a black-and-white one (NORMAL, FAST): the grey modes show anti-aliased edges as they are.
++struct EinkEnhance {
++    float strength = 0.f;
++    float radius = 3.5f;
++    float t1 = 0.04f;
++    float t2 = 0.12f;
++    float solid1 = 0.95f;
++    float solid2 = 1.0f;
++    float gate0 = 0.55f;
++    float gate1 = 0.80f;
++    // Text contrast, set by the HiBreakParts app: grey levels (0-255) that become black and
++    // white (vendor.xrz.hibreak_contrast_black / _white).
++    float black = 0.f;
++    float white = 1.f;
++    // The render pass (debug.sf.eink_render=3, the default; 2 = the enhancement pass above).
++    // See renderengine::DisplaySettings::einkRender.
++    int32_t render = 0;
++    int32_t mode = 0;
++    float minority0 = 0.50f;
++    float minority1 = 0.65f;
++    float minSpread = 0.25f;
++    float contour0 = 0.03f;
++    float contourMax = 0.32f;
++    float contourLight = 0.75f;
++    float contourSolid = 0.10f;
++    float bleach = 0.76f;
++    float crush = 0.36f;
++    float gamma = 1.25f;
++    float gamma16 = 1.25f;
++    // Panel level for each of the 16 steps of the 16-level version, 4 bits each (step k in
++    // bits 4k..4k+3); identity except for greys in FAST.
++    uint64_t levelMap = 0xFEDCBA9876543210ull;
++    float white16 = 1.f;
++    float contour16 = 0.30f;
++    float minTone = 1.f;
++    bool knock = true;
++    bool invert = false;
++    // Client-target damage padded by the pass's reach (debug.sf.eink.damage_pad, default on).
++    bool damagePad = true;
++    // RenderEngine composes into an offscreen surface for the pass (debug.sf.eink.offscreen).
++    bool offscreen = true;
++    uint32_t effectiveMode = 0;
++    bool commitDisabled = false;
++    bool kernelDither = true;
++};
++
++float einkProp(const char* name, uint32_t def, float scale) {
++    return base::GetUintProperty<uint32_t>(name, def) / scale;
++}
++
++// "l0,l1,...,l15": the panel level (0-15) for each of the 16 steps of the 16-level version, packed
++// 4 bits per step. Missing or invalid entries keep the identity.
++uint64_t einkLevelMap(const char* name) {
++    uint64_t map = 0xFEDCBA9876543210ull;
++    const std::string s = base::GetProperty(name, "");
++    size_t pos = 0;
++    for (uint64_t k = 0; k < 16 && pos < s.size(); k++) {
++        const size_t end = std::min(s.find(',', pos), s.size());
++        uint32_t level = 0;
++        if (base::ParseUint(s.substr(pos, end - pos), &level, 15u)) {
++            map = (map & ~(0xFull << (4 * k))) | (static_cast<uint64_t>(level) << (4 * k));
++        }
++        pos = end + 1;
++    }
++    return map;
++}
++
++EinkEnhance getEinkEnhance(bool trackKernelDither) {
++    static std::mutex sMutex;
++    static uint32_t sSerial = 0xffffffffu;
++    static EinkEnhance sConfig;
++    // Mirror the kernel's g_last_dither_type (docs/lessons-learned.md): 3 (1-bit Atkinson Y1)
++    // after NORMAL/FAST/HYPER, 4 (16-level Atkinson Y4) after HD/GL16. CLEAN/GC16 (0xb0/0x04)
++    // inherits g_last_dither_type when kernel dither is on.
++    static uint32_t sLastKernelDither = 3u;
++    std::lock_guard lock(sMutex);
++    const uint32_t serial = __system_property_area_serial();
++    if (serial != sSerial) {
++        sSerial = serial;
++        EinkEnhance c;
++        const uint32_t modeOverride =
++                base::GetUintProperty<uint32_t>("debug.sf.eink.mode", 0xffffffffu);
++        const uint32_t configuredMode = modeOverride == 0xffffffffu
++                ? base::GetUintProperty<uint32_t>("vendor.xrz.global_refresh_mode", 0u)
++                : modeOverride;
++        const uint32_t mode = configuredMode & 0xff;
++        const uint32_t forceModeRaw =
++                base::GetUintProperty<uint32_t>("vendor.xrz.force_global_refresh_mode", 0xffffffffu);
++        const uint32_t forceMode = forceModeRaw & 0xff;
++        // The composer resets this property to -1 (0xffffffff). Zero is a valid one-shot meaning
++        // "current mode, full screen", so only -1 means no pending force.
++        const bool forcePending = forceModeRaw != 0xffffffffu;
++        const bool commitDisabled =
++                base::GetBoolProperty("vendor.xrz.disable_commit", false);
++        const uint32_t enhancePct =
++                base::GetUintProperty<uint32_t>("debug.sf.eink_enhance", 0u);
++        c.radius = base::GetUintProperty<uint32_t>("debug.sf.eink_enhance.radius_x10", 35u) / 10.f;
++        c.t1 = base::GetUintProperty<uint32_t>("debug.sf.eink_enhance.t1_x1000", 40u) / 1000.f;
++        c.t2 = base::GetUintProperty<uint32_t>("debug.sf.eink_enhance.t2_x1000", 120u) / 1000.f;
++        c.gate0 =
++                base::GetUintProperty<uint32_t>("debug.sf.eink_enhance.gate0_x1000", 550u) / 1000.f;
++        c.gate1 =
++                base::GetUintProperty<uint32_t>("debug.sf.eink_enhance.gate1_x1000", 800u) / 1000.f;
++        c.render = static_cast<int32_t>(
++                base::GetUintProperty<uint32_t>("debug.sf.eink_render", 3u));
++        c.damagePad = base::GetBoolProperty("debug.sf.eink.damage_pad", true);
++        c.offscreen = base::GetBoolProperty("debug.sf.eink.offscreen", true);
++        const uint32_t effectiveMode = (forcePending && forceMode != 0) ? forceMode : mode;
++        c.effectiveMode = effectiveMode;
++        c.commitDisabled = commitDisabled;
++        c.kernelDither = base::GetBoolProperty("debug.sf.eink_kernel_dither", true);
++        if (c.render >= 3 && enhancePct > 0) {
++            bool fastGreys = false;
++            // The panel's mode decides what the frame must become: NORMAL (DU, dithered by the
++            // kernel) gets the full pass; FAST and HYPER (A2, never dithered by the kernel: greys
++            // would become partial drives and grey residue) the cheap one; the grey modes
++            // (HD, GL16) 16 levels. CLEAN/GC16 (0xb0/0x04) inherits g_last_dither_type below.
++            // HiBreak S (MT6765) mode map: Hyper (0xb7) / A2 (0x10, 0x11) are fast motion modes;
++            // Fast (0xb2), Extreme (0xb3), Regal (0xb4), HD (0xb1), GL16, GC4 (0x08) are 16-level.
++            switch (effectiveMode) {
++                case 0xb7: case 0x10: case 0x11:
++                {
++                    const uint32_t full =
++                            base::GetUintProperty<uint32_t>("debug.sf.eink.fast_full", 2u);
++                    const bool ime = base::GetBoolProperty("vendor.xrz.hibreak_ime_visible", false);
++                    c.mode = (full == 1 || (full == 2 && ime)) ? 0 : 1;
++                    const uint32_t greys = base::GetUintProperty<uint32_t>(
++                            "debug.sf.eink.fast_greys",
++                            base::GetUintProperty<uint32_t>("vendor.xrz.hibreak_fast_greys", 0u));
++                    // Hyper (0xb7 / 0x11) on MT6765 with gray_helper (helper_onebit=0) supports
++                    // 16-level gray cleanly at 60 fps while preserving light tones and gradients.
++                    const bool hyper = effectiveMode == 0xb7 || effectiveMode == 0x11;
++                    if (hyper && (greys == 1 || greys == 2 || (greys == 3 && c.mode == 1))) {
++                        c.mode = 2;
++                        fastGreys = true;
++                    }
++                    break;
++                }
++                case 0xb1: case 0xb2: case 0xb3: case 0xb4:
++                case 0x21: case 0x20: case 0x84: case 0x40: case 0x08:
++                    c.mode = 2;
++                    break;
++                default:
++                    c.mode = 0;
++            }
++            c.strength = enhancePct / 100.f;
++            c.minority0 = einkProp("debug.sf.eink.minority0_x1000", 500u, 1000.f);
++            c.minority1 = einkProp("debug.sf.eink.minority1_x1000", 650u, 1000.f);
++            c.minSpread = einkProp("debug.sf.eink.minspread_x1000", 250u, 1000.f);
++            const bool contourOn = base::GetBoolProperty("debug.sf.eink.contour", true);
++            if (contourOn) {
++                c.contour0 = einkProp("debug.sf.eink.contour0_x1000", 30u, 1000.f);
++            } else {
++                c.contour0 = 2.f;
++            }
++            c.contourMax = einkProp("debug.sf.eink.contourmax_x1000", 320u, 1000.f);
++            c.contourLight = einkProp("debug.sf.eink.contourlight_x1000", 750u, 1000.f);
++            c.contourSolid = einkProp("debug.sf.eink.contoursolid_x1000", 100u, 1000.f);
++            c.contour16 = (contourOn && base::GetBoolProperty("debug.sf.eink.contour16", true))
++                    ? std::max(0.f,
++                               std::min(1.f,
++                                        einkProp("debug.sf.eink.contour16_drop_x1000", 300u,
++                                                 1000.f)))
++                    : 0.f;
++            c.gamma = einkProp("debug.sf.eink.gamma_x100", 125u, 100.f);
++            c.gamma16 = einkProp("debug.sf.eink.gamma16_x100", 125u, 100.f);
++            c.levelMap = 0xFEDCBA9876543210ull;
++            // Upper white point of the 16-level pass: 1.0 keeps light UI surfaces (#F5F5F5,
++            // #EFEAE2, #D9FDD3) distinct from white instead of clipping >= 0.96 to white.
++            c.white16 = std::max(
++                    0.5f,
++                    std::min(1.f, einkProp("debug.sf.eink.white16_x1000", 1000u, 1000.f)));
++            if (fastGreys) {
++                // Use identity map and gamma16 by default on MT6765 gray_helper (16 linear levels);
++                // only apply fast-band overrides if debug.sf.eink.* bench properties are explicitly set.
++                if (!base::GetProperty("debug.sf.eink.gamma_fast_x100", "").empty()) {
++                    c.gamma16 = einkProp("debug.sf.eink.gamma_fast_x100", 200u, 100.f);
++                }
++                if (!base::GetProperty("debug.sf.eink.fast_levels", "").empty()) {
++                    c.levelMap = einkLevelMap("debug.sf.eink.fast_levels");
++                }
++            }
++            c.minTone = einkProp("debug.sf.eink.mintone_x1000", 1000u, 1000.f);
++            c.knock = base::GetBoolProperty("debug.sf.eink.knock", true);
++            // HiBreakParts' per-app "inverted" mode, set while such an app is in front
++            c.invert = base::GetBoolProperty("vendor.xrz.hibreak_eink_invert", false);
++            // HiBreakParts' contrast for this pass: light greys from `bleach` up become white
++            // (keeping an outline), greys below `crush` black; 255 / 0 turn them off. The
++            // enhancement pass keeps its own vendor.xrz.hibreak_contrast_black/white, so
++            // debug.sf.eink_render=2 still shows exactly what it did.
++            c.bleach = std::max(128u, std::min(255u, base::GetUintProperty<uint32_t>(
++                                                             "vendor.xrz.hibreak_eink_bleach",
++                                                             194u))) / 255.f;
++            c.crush = std::min(128u, base::GetUintProperty<uint32_t>(
++                                             "vendor.xrz.hibreak_eink_crush", 92u)) / 255.f;
++            c.black = 0.f;
++            c.white = 1.f;
++        } else {
++            c.render = 0;
++            const bool blackAndWhite = mode == 0 || mode == 0x02 || mode == 0x10 ||
++                    mode == 0x11 || mode == 0xb7;
++            if (blackAndWhite) {
++                c.strength = enhancePct / 100.f;
++                if ((mode == 0xb7 || mode == 0x10 || mode == 0x11) &&
++                    !base::GetBoolProperty("debug.sf.eink_enhance.fast", true)) {
++                    c.strength = 0.f;
++                }
++            }
++            c.solid1 = base::GetUintProperty<uint32_t>("debug.sf.eink_enhance.solid1_x1000", 950u) /
++                    1000.f;
++            c.solid2 = base::GetUintProperty<uint32_t>("debug.sf.eink_enhance.solid2_x1000",
++                                                       1000u) / 1000.f;
++            c.black = std::min(120u, base::GetUintProperty<uint32_t>(
++                                             "vendor.xrz.hibreak_contrast_black", 0u)) / 255.f;
++            c.white = std::max(135u, std::min(255u, base::GetUintProperty<uint32_t>(
++                                                            "vendor.xrz.hibreak_contrast_white",
++                                                            255u))) / 255.f;
++        }
++        sConfig = c;
++    }
++    EinkEnhance out = sConfig;
++    if (out.render >= 3 && out.strength > 0.f &&
++        (out.effectiveMode == 0xb0 || out.effectiveMode == 0x08 || out.effectiveMode == 0x04)) {
++        out.mode = (!out.kernelDither || sLastKernelDither == 4u) ? 2 : 0;
++    }
++    if (trackKernelDither && !out.commitDisabled) {
++        if (out.effectiveMode == 0xb1 || out.effectiveMode == 0xb2 || out.effectiveMode == 0xb3 ||
++            out.effectiveMode == 0x21 || out.effectiveMode == 0x20 || out.effectiveMode == 0x84 ||
++            out.effectiveMode == 0x40 || out.effectiveMode == 0xb4 || out.effectiveMode == 0x08) {
++            sLastKernelDither = 4u;
++        } else if (out.effectiveMode != 0xb0 && out.effectiveMode != 0x08 &&
++                   out.effectiveMode != 0x04) {
++            sLastKernelDither = 3u;
++        }
++    }
++    return out;
++}
++
++// The render pass's full version reads its outer ring 3 r away (r = radius), the enhancement
++// pass 2 r, the 16-level version's contour 1 px away; the cheap FAST version works per pixel.
++int32_t einkDamagePadding(const EinkEnhance& e) {
++    if (!e.damagePad) return 0;
++    float reach = 0.f;
++    if (e.render >= 3) {
++        reach = e.mode == 0 ? 3.f * e.radius
++                            : (e.mode >= 2 && e.contour16 > 0.f ? 1.f : 0.f);
++    } else if (e.strength > 0.f) {
++        reach = 2.f * e.radius;
++    }
++    return reach > 0.f ? static_cast<int32_t>(std::ceil(reach)) + 1 : 0;
++}
++
++} // namespace
++
+ renderengine::DisplaySettings Output::generateClientCompositionDisplaySettings(
+         const std::shared_ptr<renderengine::ExternalTexture>& buffer) const {
+     const auto& outputState = getState();
+@@ -1538,9 +1837,53 @@ renderengine::DisplaySettings Output::generateClientCompositionDisplaySettings(
+     clientCompositionDisplay.colorTransform = outputState.colorTransformMatrix;
+     clientCompositionDisplay.deviceHandlesColorTransform =
+             outputState.usesDeviceComposition || getSkipColorTransform();
++
++    // E-ink: only for the built-in panel, not for virtual displays (recordings, mirroring).
++    if (getDisplayIdVariant().and_then(asPhysicalDisplayId)) {
++        applyEinkEnhance(clientCompositionDisplay, /*trackKernelDither=*/true,
++                         &mLastEinkDamagePad);
++    } else {
++        mLastEinkDamagePad = 0;
++    }
+     return clientCompositionDisplay;
+ }
+ 
++void Output::applyEinkEnhance(renderengine::DisplaySettings& settings, bool trackKernelDither,
++                              int32_t* outDamagePad) {
++    const EinkEnhance eink = getEinkEnhance(trackKernelDither);
++    if (outDamagePad) *outDamagePad = einkDamagePadding(eink);
++    settings.einkEnhanceStrength = eink.strength;
++    settings.einkEnhanceRadius = eink.radius;
++    settings.einkEnhanceT1 = eink.t1;
++    settings.einkEnhanceT2 = eink.t2;
++    settings.einkSolid1 = eink.solid1;
++    settings.einkSolid2 = eink.solid2;
++    settings.einkGate0 = eink.gate0;
++    settings.einkGate1 = eink.gate1;
++    settings.einkBlack = eink.black;
++    settings.einkWhite = eink.white;
++    settings.einkRender = eink.render;
++    settings.einkMode = eink.mode;
++    settings.einkMinority0 = eink.minority0;
++    settings.einkMinority1 = eink.minority1;
++    settings.einkMinSpread = eink.minSpread;
++    settings.einkContour0 = eink.contour0;
++    settings.einkContourMax = eink.contourMax;
++    settings.einkContourLight = eink.contourLight;
++    settings.einkContourSolid = eink.contourSolid;
++    settings.einkBleach = eink.bleach;
++    settings.einkCrush = eink.crush;
++    settings.einkGamma = eink.gamma;
++    settings.einkGamma16 = eink.gamma16;
++    settings.einkLevelMap = eink.levelMap;
++    settings.einkWhite16 = eink.white16;
++    settings.einkContour16 = eink.contour16;
++    settings.einkMinTone = eink.minTone;
++    settings.einkKnock = eink.knock;
++    settings.einkInvert = eink.invert;
++    settings.einkOffscreen = eink.offscreen;
++}
++
+ std::vector<LayerFE::LayerSettings> Output::generateClientCompositionRequests(
+       bool supportsProtectedContent, ui::Dataspace outputDataspace, std::vector<LayerFE*>& outLayerFEs) {
+     std::vector<LayerFE::LayerSettings> clientCompositionLayers;
+diff --git a/services/surfaceflinger/CompositionEngine/src/OutputLayer.cpp b/services/surfaceflinger/CompositionEngine/src/OutputLayer.cpp
+index c9fde21..6e246bc 100644
+--- a/services/surfaceflinger/CompositionEngine/src/OutputLayer.cpp
++++ b/services/surfaceflinger/CompositionEngine/src/OutputLayer.cpp
+@@ -15,6 +15,7 @@
+  */
+ 
+ #include <DisplayHardware/Hal.h>
++#include <android-base/properties.h>
+ #include <android-base/stringprintf.h>
+ #include <compositionengine/DisplayColorProfile.h>
+ #include <compositionengine/LayerFECompositionState.h>
+@@ -738,7 +739,22 @@ void OutputLayer::writeOutputIndependentPerFrameStateToHWC(
+             : (getState().hwc->stateOverridden ? Region::INVALID_REGION
+                                                : outputIndependentState.surfaceDamage);
+ 
+-    if (auto error = hwcLayer->setSurfaceDamage(surfaceDamage); error != hal::Error::NONE) {
++    // Some vendor composers (MT6877 e-ink HWC on the Bigme HiBreak Pro) read the HWC2 encoding of
++    // full-layer damage (zero rects) as "nothing changed" and skip the commit. The skipped buffer is
++    // never released, so its producer stalls on the release fence and the display freezes. Send
++    // the buffer bounds explicitly instead when debug.sf.hwc_explicit_full_damage is set.
++    static const bool kExplicitFullDamage =
++            base::GetBoolProperty("debug.sf.hwc_explicit_full_damage", false);
++    Region explicitFullDamage;
++    const Region* damageToSend = &surfaceDamage;
++    if (kExplicitFullDamage && outputIndependentState.buffer && surfaceDamage.isRect() &&
++        surfaceDamage.getBounds() == Rect::INVALID_RECT) {
++        explicitFullDamage = Region(Rect(outputIndependentState.buffer->getWidth(),
++                                         outputIndependentState.buffer->getHeight()));
++        damageToSend = &explicitFullDamage;
++    }
++
++    if (auto error = hwcLayer->setSurfaceDamage(*damageToSend); error != hal::Error::NONE) {
+         ALOGE("[%s] Failed to set surface damage: %s (%d)", getLayerFE().getDebugName(),
+               to_string(error).c_str(), static_cast<int32_t>(error));
+         outputIndependentState.surfaceDamage.dump(LOG_TAG);
+diff --git a/services/surfaceflinger/CompositionEngine/src/RenderSurface.cpp b/services/surfaceflinger/CompositionEngine/src/RenderSurface.cpp
+index d6028bf..c92d4b7 100644
+--- a/services/surfaceflinger/CompositionEngine/src/RenderSurface.cpp
++++ b/services/surfaceflinger/CompositionEngine/src/RenderSurface.cpp
+@@ -198,6 +198,10 @@ std::shared_ptr<renderengine::ExternalTexture> RenderSurface::dequeueBuffer(
+     return mTexture;
+ }
+ 
++void RenderSurface::setBufferDamage(const Region& damage) {
++    mBufferDamage = damage;
++}
++
+ void RenderSurface::queueBuffer(base::unique_fd readyFence, float hdrSdrRatio) {
+     auto& state = mDisplay.getState();
+ 
+@@ -219,7 +223,18 @@ void RenderSurface::queueBuffer(base::unique_fd readyFence, float hdrSdrRatio) {
+ 
+         if (mTexture == nullptr) {
+             ALOGE("No buffer is ready for display [%s]", mDisplay.getName().c_str());
++            mBufferDamage.reset();
+         } else {
++            if (mBufferDamage && !mBufferDamage->isEmpty()) {
++                // ANativeWindow surface damage uses the OpenGL convention (bottom-left origin).
++                const int32_t height = static_cast<int32_t>(mTexture->getBuffer()->getHeight());
++                std::vector<android_native_rect_t> rects;
++                for (const Rect& r : *mBufferDamage) {
++                    rects.push_back({r.left, height - r.top, r.right, height - r.bottom});
++                }
++                native_window_set_surface_damage(mNativeWindow.get(), rects.data(), rects.size());
++            }
++            mBufferDamage.reset();
+             status_t result = mNativeWindow->queueBuffer(mNativeWindow.get(),
+                                                          mTexture->getBuffer()->getNativeBuffer(),
+                                                          dup(readyFence));
+diff --git a/services/surfaceflinger/DisplayHardware/EinkMotion.cpp b/services/surfaceflinger/DisplayHardware/EinkMotion.cpp
+new file mode 100644
+index 0000000..1b1a89d
+--- /dev/null
++++ b/services/surfaceflinger/DisplayHardware/EinkMotion.cpp
+@@ -0,0 +1,557 @@
++/*
++ * Copyright (C) 2026 The LineageOS Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++#undef LOG_TAG
++#define LOG_TAG "EinkMotion"
++
++#include "EinkMotion.h"
++
++#include <android-base/properties.h>
++#include <log/log.h>
++
++#include <algorithm>
++#include <chrono>
++#include <cstdlib>
++#include <string>
++
++namespace android {
++namespace {
++
++constexpr char kModeProperty[] = "vendor.xrz.global_refresh_mode";
++// One-shot mode for the composer's next commit.
++constexpr char kForceModeProperty[] = "vendor.xrz.force_global_refresh_mode";
++// The composer skips its panel update while this is 1 (it still presents the frame).
++constexpr char kDisableCommitProperty[] = "vendor.xrz.disable_commit";
++// A finger is on the screen (system_server, DisplayPolicy).
++constexpr char kTouchProperty[] = "vendor.xrz.hibreak_touch";
++
++uint32_t readUint(const prop_info* pi, uint32_t fallback) {
++    if (!pi) return fallback;
++    uint32_t value = fallback;
++    __system_property_read_callback(
++            pi,
++            [](void* cookie, const char*, const char* v, uint32_t) {
++                char* end = nullptr;
++                const unsigned long parsed = strtoul(v, &end, 0);
++                if (end != v) *static_cast<uint32_t*>(cookie) = static_cast<uint32_t>(parsed);
++            },
++            &value);
++    return value;
++}
++
++} // namespace
++
++bool EinkMotion::enabled() {
++    static const bool sEnabled = base::GetBoolProperty("debug.sf.eink_motion", false);
++    return sEnabled;
++}
++
++EinkMotion& EinkMotion::get() {
++    static EinkMotion sInstance;
++    return sInstance;
++}
++
++void EinkMotion::setRepaint(std::function<void()> repaint) {
++    std::lock_guard lock(mMutex);
++    mRepaint = std::move(repaint);
++    if (!mStarted) {
++        mStarted = true;
++        // A SurfaceFlinger that died while holding the panel must not leave it frozen.
++        if (base::GetBoolProperty("debug.sf.eink_sleep", true)) {
++            base::SetProperty(kDisableCommitProperty, "0");
++        }
++        std::thread([this] { threadLoop(); }).detach(); // lives as long as SurfaceFlinger
++    }
++}
++
++void EinkMotion::reloadConfigIfChanged() {
++    // The global serial changes with every property write anywhere; reloading is cheap.
++    const uint32_t serial = __system_property_area_serial();
++    if (serial == mPropSerial) return;
++    mPropSerial = serial;
++    Config c;
++    c.motion = base::GetBoolProperty("vendor.xrz.hibreak_motion_fast", true);
++    c.ime = base::GetBoolProperty("vendor.xrz.hibreak_ime_fast", true);
++    // The first frames of a flick after idle would otherwise go out in the normal mode, which
++    // the kernel runs as a multi-pass update (~550 ms) that the FAST frames queue behind.
++    c.touchEnabled = c.motion && base::GetBoolProperty("debug.sf.eink_motion.touch", true);
++    c.touchDown = c.touchEnabled && base::GetBoolProperty(kTouchProperty, false);
++    c.touchHold =
++            ms2ns(base::GetUintProperty<uint32_t>("debug.sf.eink_motion.touch_hold_ms", 5000));
++    c.touchGap = ms2ns(base::GetUintProperty<uint32_t>("debug.sf.eink_motion.touch_gap_ms", 400));
++    c.fastMode = base::GetUintProperty<uint32_t>("debug.sf.eink_motion.mode", 0xb7);
++    c.frames = std::max(2u, base::GetUintProperty<uint32_t>("debug.sf.eink_motion.frames", 3));
++    c.gap = ms2ns(base::GetUintProperty<uint32_t>("debug.sf.eink_motion.gap_ms", 150));
++    // The kernel cleans up after the last FAST frame in passes that take ~600 ms; a mode change
++    // before they finish cancels them and leaves ghosts.
++    c.end = ms2ns(base::GetUintProperty<uint32_t>("debug.sf.eink_motion.end_ms", 700));
++    c.minArea = std::min(100u, base::GetUintProperty<uint32_t>("debug.sf.eink_motion.min_area_pct",
++                                                               30u)) / 100.f;
++    c.touchRecent =
++            ms2ns(base::GetUintProperty<uint32_t>("debug.sf.eink_motion.touch_recent_ms", 2000));
++    c.settleForce = base::GetBoolProperty("debug.sf.eink_motion.settle_force", true);
++    // Kindle's page turn: ~8 frames in 150-250 ms after the tap. Held, it is one GC16 of the new
++    // page ~0.4 s after the tap; in FAST it was A2 dots, then the GC16 1.5-2 s after the tap.
++    c.cleanHold =
++            ms2ns(base::GetUintProperty<uint32_t>("debug.sf.eink_motion.clean_hold_ms", 600));
++    c.cleanQuiet =
++            ms2ns(base::GetUintProperty<uint32_t>("debug.sf.eink_motion.clean_quiet_ms", 100));
++    c.readingBars = base::GetBoolProperty("debug.sf.eink_motion.reading_bars", true);
++    c.barsMode = base::GetUintProperty<uint32_t>("debug.sf.eink_motion.reading_bars_mode", 0xb2);
++    if (isFlashing(c.barsMode)) c.readingBars = false;
++    c.sleep = base::GetBoolProperty("debug.sf.eink_sleep", true);
++    c.asleep = base::GetBoolProperty("vendor.xrz.hibreak_sleep", false);
++    c.sleepMode = base::GetUintProperty<uint32_t>("debug.sf.eink_sleep.mode", 0xb2);
++    c.sleepClean = base::GetUintProperty<uint32_t>("debug.sf.eink_sleep.clean", 4);
++    c.sleepQuiet = ms2ns(base::GetUintProperty<uint32_t>("debug.sf.eink_sleep.quiet_ms", 120));
++    // At least 600 ms: right after going to sleep the composer re-commits the last frame in its
++    // own mode once commits are allowed again, before the one-shot (300-360 ms: a normal update
++    // of the clock before the GC16 in 3 of 5 tries; 600 ms: only the GC16 in 10 of 10).
++    c.sleepMin = ms2ns(base::GetUintProperty<uint32_t>("debug.sf.eink_sleep.min_ms", 600));
++    c.sleepMax = ms2ns(base::GetUintProperty<uint32_t>("debug.sf.eink_sleep.max_ms", 1500));
++    c.armDelay = ms2ns(base::GetUintProperty<uint32_t>("debug.sf.eink_sleep.arm_ms", 100));
++    c.wakeMode = base::GetUintProperty<uint32_t>("debug.sf.eink_sleep.wake_mode", 0xb2);
++    c.wakeMin = ms2ns(base::GetUintProperty<uint32_t>("debug.sf.eink_sleep.wake_min_ms", 150));
++    c.wakeMax = ms2ns(base::GetUintProperty<uint32_t>("debug.sf.eink_sleep.wake_max_ms", 450));
++    mConfig = c;
++}
++
++uint32_t EinkMotion::readMode() {
++    if (!mModeProp) mModeProp = __system_property_find(kModeProperty);
++    const uint32_t mode = readUint(mModeProp, 0);
++    return mode == 0xffffffffu ? 0 : mode;
++}
++
++uint32_t EinkMotion::modeSerial() {
++    if (!mModeProp) mModeProp = __system_property_find(kModeProperty);
++    return mModeProp ? __system_property_serial(mModeProp) : 0u;
++}
++
++uint32_t EinkMotion::touchSerial() {
++    // The property exists from the first touch on; every touch down and up writes it.
++    if (!mTouchProp) mTouchProp = __system_property_find(kTouchProperty);
++    return mTouchProp ? __system_property_serial(mTouchProp) : 0u;
++}
++
++void EinkMotion::writeMode(uint32_t mode) {
++    base::SetProperty(kModeProperty, std::to_string(mode));
++    if (!mModeProp) mModeProp = __system_property_find(kModeProperty);
++    mWrittenSerial = mModeProp ? __system_property_serial(mModeProp) : 0u;
++}
++
++bool EinkMotion::isFast(uint32_t mode) const {
++    // FAST as a policy mode, or A2 as a raw waveform (with and without the cleanup bit).
++    const uint32_t m = mode & 0xff;
++    return m == (mConfig.fastMode & 0xff) || m == 0xb7 || m == 0x10 || m == 0x11;
++}
++
++bool EinkMotion::isFlashing(uint32_t mode) {
++    // Clear: CLEAN as a policy mode, or GC16 as a raw waveform. Every update flashes the panel.
++    const uint32_t m = mode & 0xff;
++    return m == 0xb0 || m == 0x04;
++}
++
++void EinkMotion::startBars(uint32_t base) {
++    // An e-reader's menu, library or settings (the status bar is on screen): drawn like any other
++    // app, without a flash per change. The flashing mode comes back with the next full-screen page.
++    mBarsBase = base;
++    mBarsActive = true;
++    writeMode(mConfig.barsMode);
++}
++
++void EinkMotion::endBars() {
++    // Put the flashing mode back, unless someone else changed the mode meanwhile.
++    if (mBarsActive && readMode() == mConfig.barsMode && modeSerial() == mWrittenSerial) {
++        writeMode(mBarsBase);
++    }
++    mBarsActive = false;
++}
++
++void EinkMotion::settleBars() {
++    // The motion ended (mBase is about to be put back): in the mode the status bar asks for now.
++    if (mBarsActive && mBase == mConfig.barsMode && !(mConfig.readingBars && mBarsVisible)) {
++        mBase = mBarsBase; // back to a full-screen page: it settles clean
++        mBarsActive = false;
++    } else if (!mBarsActive && mConfig.readingBars && mBarsVisible && isFlashing(mBase)) {
++        mBarsBase = mBase;
++        mBarsActive = true;
++        mBase = mConfig.barsMode;
++    }
++}
++
++void EinkMotion::beginTurnHold(uint32_t turnBase, nsecs_t now) {
++    // The composer presents the frames but leaves the panel alone until the thread lets it go.
++    mTurnBase = turnBase;
++    mTurnToBars = false;
++    mFrozen = true;
++    mFreezeForTurn = true;
++    mFreezeForSleep = false;
++    mFreezeStart = now;
++    base::SetProperty(kDisableCommitProperty, "1");
++    mCondition.notify_one();
++}
++
++void EinkMotion::beginSleepTransition(bool asleep, nsecs_t now) {
++    mAsleep = asleep;
++    const uint32_t current = readMode();
++    if (asleep) {
++        // The mode to come back to: the user's, not a fast mode of ours that is still set.
++        const bool ours = mFast && current == mWritten && modeSerial() == mWrittenSerial;
++        mSleepBase = ours ? mBase : current;
++        if (ours && mConfig.sleepMode == 0) writeMode(mBase);
++        mFast = false;
++        mStreak = 0;
++        if (mConfig.sleepMode != 0 && current != mConfig.sleepMode) {
++            mSleepWritten = mConfig.sleepMode;
++            writeMode(mSleepWritten);
++            mSleepWrittenSerial = mWrittenSerial;
++            mSleepModeSet = (mSleepBase != mConfig.sleepMode);
++        }
++    } else if (mSleepModeSet) {
++        // Unless someone else changed the mode meanwhile.
++        if (current == mSleepWritten && modeSerial() == mSleepWrittenSerial) writeMode(mSleepBase);
++        mSleepModeSet = false;
++    }
++    if (!asleep && mForceArmed && mConfig.wakeMode == 0) {
++        base::SetProperty(kForceModeProperty, "-1");
++    }
++    base::SetProperty(kDisableCommitProperty, "1");
++    mForceArmed = false;
++    mFrozen = true;
++    mFreezeForTurn = false; // a held page turn is shown with the sleep or wake picture
++    mFreezeForSleep = asleep;
++    mFreezeStart = now;
++    ALOGI("%s: panel held", asleep ? "going to sleep" : "waking up");
++}
++
++void EinkMotion::applySleepMode() {
++    // Asleep: the sleep screen's own mode (Normal: one-bit, only the changed pixels move), not
++    // the mode the user chose for apps. With "Clear" (GC16) every minute update was a full
++    // flashing refresh. A mode written by someone else meanwhile (the e-ink settings app) is the
++    // one to put back when waking up.
++    if (mConfig.sleepMode == 0) return;
++    const uint32_t current = readMode();
++    if (current == mConfig.sleepMode) return;
++    mSleepBase = current;
++    mSleepWritten = mConfig.sleepMode;
++    writeMode(mSleepWritten);
++    mSleepWrittenSerial = mWrittenSerial;
++    mSleepModeSet = true;
++}
++
++void EinkMotion::onComposite(bool imeVisible, float damage, bool barsVisible) {
++    std::lock_guard lock(mMutex);
++    reloadConfigIfChanged();
++    const nsecs_t now = systemTime();
++    mBarsVisible = barsVisible;
++    if (!mConfig.sleep && mAsleep) {
++        if (mFrozen) {
++            base::SetProperty(kDisableCommitProperty, "0");
++            mFrozen = false;
++        }
++        if (mSleepModeSet && readMode() == mSleepWritten && modeSerial() == mSleepWrittenSerial) {
++            writeMode(mSleepBase);
++        }
++        mSleepModeSet = false;
++        mAsleep = false;
++    }
++    if (mConfig.sleep && mConfig.asleep != mAsleep) {
++        // The mode to come back to is the flashing one, not ours for the status bar (the lock
++        // screen shows it too).
++        if (mFast && mBarsActive && mBase == mConfig.barsMode) {
++            mBase = mBarsBase;
++            mBarsActive = false;
++        } else if (!mFrozen && !mFast) {
++            endBars();
++        }
++        beginSleepTransition(mConfig.asleep, now);
++    }
++    if (mSettleArmed != 0 && now - mSettleArmed > ms2ns(500)) {
++        // The settle one-shot has gone out with the repaint; nothing else may inherit it.
++        base::SetProperty(kForceModeProperty, "-1");
++        mSettleArmed = 0;
++    }
++    if (mConfig.touchDown) mLastTouch = now;
++    const bool touchRecent =
++            mConfig.touchEnabled && mLastTouch != 0 && now - mLastTouch <= mConfig.touchRecent;
++    // Small changes (a video, an animated ad, a spinner) are not motion.
++    const bool counts = damage >= mConfig.minArea || touchRecent;
++    const bool inCadence = mLastFrame != 0 && now - mLastFrame <= mConfig.gap;
++    const bool touchCadence = mLastFrame != 0 && now - mLastFrame <= mConfig.touchGap;
++    if (counts) {
++        const bool motionCadence =
++                mLastMotionFrame != 0 && now - mLastMotionFrame <= mConfig.gap;
++        mStreak = motionCadence ? mStreak + 1 : 1;
++        mLastMotionFrame = now;
++    }
++    mLastFrame = now;
++    mImeVisible = imeVisible;
++    if (imeVisible != mImePublished) {
++        // SurfaceFlinger's e-ink render pass gives FAST frames the full pass while the keyboard
++        // is up (typing) and the cheap one otherwise (scrolling): debug.sf.eink.fast_full.
++        mImePublished = imeVisible;
++        base::SetProperty("vendor.xrz.hibreak_ime_visible", imeVisible ? "1" : "0");
++    }
++    if (mFrozen) {
++        // A finger or the keyboard during a held page turn: that is interaction, show it FAST.
++        if (mFreezeForTurn && (mConfig.touchDown || (mConfig.ime && imeVisible))) {
++            mFreezeStart = now - mConfig.cleanHold;
++        }
++        // The status bar came up during the hold (a tap that opens the reader's menu, not a page
++        // turn): show it at once, without the flash.
++        if (mFreezeForTurn && mConfig.readingBars && barsVisible) mTurnToBars = true;
++        // The thread lets the panel go once the frames stop.
++        mCondition.notify_one();
++        return;
++    }
++    // The sleep screen keeps its own mode.
++    if (mAsleep) {
++        applySleepMode();
++        return;
++    }
++
++    // A new touch (the property was written since the hold ran out) may start FAST again.
++    if (mTouchHoldExpired && touchSerial() != mExpiredTouchSerial) mTouchHoldExpired = false;
++    // Only a frame that counts continues a streak: a composite without new content (the
++    // composer's own idle refresh ~0.65 s after the last frame) used to inherit the streak of the
++    // last motion and held FAST for another end_ms, so Clear's clean refresh came ~1.4 s late.
++    const bool motionFast = (mConfig.motion && counts && mStreak >= mConfig.frames) ||
++            (mConfig.ime && imeVisible);
++    const bool touchFast = mConfig.touchDown && !mTouchHoldExpired;
++    const bool wantFast = motionFast || touchFast;
++    uint32_t current = readMode();
++    // Occasional frames under a resting finger (a cursor blink) don't extend the fast mode;
++    // the touch hold in the thread does that, for a bounded time.
++    if (motionFast || (mFast && inCadence && counts) || (touchFast && touchCadence)) {
++        mMotionEnd = now;
++    }
++    if (mFast && (current != mWritten || modeSerial() != mWrittenSerial)) {
++        // Someone else changed the mode meanwhile (e.g. another app came to the front): that is
++        // the mode to go back to.
++        mBase = current;
++        mFast = false;
++        mBarsActive = false;
++    }
++    if (!mFast && mBarsActive &&
++        (current != mConfig.barsMode || modeSerial() != mWrittenSerial)) {
++        mBarsActive = false; // someone else changed the mode (another app came to the front)
++    }
++    // Clear (Reading) shows pages: readers hide the status bar for them. With the status bar on
++    // screen (the reader's menu, library or settings, the notification shade) every change used
++    // to flash the panel; it is drawn in barsMode instead. When the status bar goes away again
++    // (the menu closes), the page comes back in one clean refresh.
++    if (!mFast) {
++        const bool wantBars = mConfig.readingBars && barsVisible;
++        if (mBarsActive && !wantBars) {
++            endBars();
++            current = readMode();
++            if (isFlashing(current) && !touchFast && !(mConfig.ime && imeVisible) &&
++                mConfig.cleanHold > 0 && mConfig.sleep) {
++                beginTurnHold(current, now);
++                return;
++            }
++        } else if (!mBarsActive && wantBars && isFlashing(current)) {
++            startBars(current);
++            current = mConfig.barsMode;
++        }
++    }
++    // Clear: new content is held from its first frame on and shown in one clean refresh once
++    // its frames stop (a page turn: one GC16 of the new page). From the first frame: the composer
++    // decides about a frame when it arrives, so a hold that began with the third frame still let
++    // the first go out as a GC16 of its own. Not with a finger down (a drag follows the finger),
++    // with the keyboard up, or for the repaint that shows a hold (no new content).
++    if (!mFast && damage > 0.f && counts && !touchFast && !(mConfig.ime && imeVisible) &&
++        mConfig.cleanHold > 0 && mConfig.sleep && isFlashing(current) &&
++        now - mTurnReleased > ms2ns(150)) {
++        beginTurnHold(current, now);
++        return;
++    }
++    if (wantFast && !mFast && !isFast(current)) {
++        mBase = current;
++        mWritten = mConfig.fastMode;
++        writeMode(mWritten);
++        mFast = true;
++        mMotionEnd = now;
++        mTouchHoldSince = 0;
++    }
++    // The thread ends the fast mode once the frames stop.
++    if (mFast) mCondition.notify_one();
++}
++
++void EinkMotion::threadLoop() {
++    std::unique_lock lock(mMutex);
++    while (true) {
++        if (mFrozen && mFreezeForTurn) {
++            const nsecs_t now = systemTime();
++            const nsecs_t quietAt = mLastFrame + mConfig.cleanQuiet;
++            const nsecs_t due = std::min(quietAt, mFreezeStart + mConfig.cleanHold);
++            if (mTurnToBars) {
++                // Not a page turn: the reader's menu. Shown at once in barsMode, no flash.
++                mTurnToBars = false;
++                mFrozen = false;
++                mFreezeForTurn = false;
++                startBars(mTurnBase);
++                base::SetProperty(kForceModeProperty, std::to_string(mConfig.barsMode));
++                mStreak = 0;
++                mLastMotionFrame = 0;
++                mSettleArmed = now;
++                mTurnReleased = now;
++                base::SetProperty(kDisableCommitProperty, "0");
++                ALOGI("page turn held %d ms: status bar, shown without a flash",
++                      static_cast<int>(ns2ms(now - mFreezeStart)));
++                mLastFrame = 0; // the repaint must not count as motion
++                const auto repaint = mRepaint;
++                lock.unlock();
++                if (repaint) repaint();
++                lock.lock();
++                continue;
++            }
++            if (now < due) {
++                mCondition.wait_for(lock, std::chrono::nanoseconds(due - now));
++                continue;
++            }
++            const bool moving = now < quietAt;
++            mFrozen = false;
++            mFreezeForTurn = false;
++            // The composer lost the damage of the frames it held back: the first picture after
++            // the hold goes out with the one-shot, in the mode it is meant for.
++            if (moving) {
++                // Longer motion (an animated scroll, a finger): FAST from here, then the usual
++                // settle into Clear.
++                mBase = mTurnBase;
++                mWritten = mConfig.fastMode;
++                writeMode(mWritten);
++                mFast = true;
++                mMotionEnd = now;
++                mTouchHoldSince = 0;
++                base::SetProperty(kForceModeProperty, std::to_string(mConfig.fastMode));
++            } else {
++                base::SetProperty(kForceModeProperty, std::to_string(mTurnBase));
++                mStreak = 0;
++                mLastMotionFrame = 0;
++            }
++            mSettleArmed = now;
++            mTurnReleased = now;
++            base::SetProperty(kDisableCommitProperty, "0");
++            ALOGI("page turn held %d ms: %s", static_cast<int>(ns2ms(now - mFreezeStart)),
++                  moving ? "still moving, fast" : "shown clean");
++            mLastFrame = 0; // the repaint must not count as motion
++            const auto repaint = mRepaint;
++            lock.unlock();
++            if (repaint) repaint();
++            lock.lock();
++            continue;
++        }
++        if (mFrozen) {
++            const nsecs_t now = systemTime();
++            const nsecs_t minHold = mFreezeForSleep ? mConfig.sleepMin : mConfig.wakeMin;
++            const nsecs_t maxHold = mFreezeForSleep ? mConfig.sleepMax : mConfig.wakeMax;
++            // The first picture after the hold is a forced one-shot (going to sleep: the clean
++            // refresh; waking up: the normal mode). The composer skips a commit without new
++            // damage, and it lost the damage of the frames it skipped. The one-shot is armed
++            // during the hold, after the frame in flight when the hold began: armed there, it
++            // stays until the first commit after the release and applies to it, whatever frame
++            // that is. Set at the release, a frame that came right after went out in the
++            // composer's mode first (measured 2026-11-17, hand tests man3/man4).
++            const nsecs_t armAt = mFreezeStart + mConfig.armDelay;
++            if (!mForceArmed && now >= armAt) {
++                const uint32_t show = mFreezeForSleep ? mConfig.sleepClean : mConfig.wakeMode;
++                if (show != 0) base::SetProperty(kForceModeProperty, std::to_string(show));
++                mForceArmed = true;
++            }
++            nsecs_t due = std::min(mFreezeStart + maxHold,
++                                   std::max(mFreezeStart + minHold,
++                                            mLastFrame + mConfig.sleepQuiet));
++            if (!mForceArmed) due = std::min(due, armAt);
++            if (now < due) {
++                mCondition.wait_for(lock, std::chrono::nanoseconds(due - now));
++                continue;
++            }
++            if (!mForceArmed) {
++                const uint32_t show = mFreezeForSleep ? mConfig.sleepClean : mConfig.wakeMode;
++                if (show != 0) base::SetProperty(kForceModeProperty, std::to_string(show));
++                mForceArmed = true;
++            }
++            // The screen has settled: show it in one update.
++            base::SetProperty(kDisableCommitProperty, "0");
++            ALOGI("%s: panel released after %d ms", mFreezeForSleep ? "asleep" : "awake",
++                  static_cast<int>(ns2ms(now - mFreezeStart)));
++            mFrozen = false;
++            mStreak = 0;
++            mLastFrame = 0; // the repaint must not count as motion
++            const auto repaint = mRepaint;
++            lock.unlock();
++            if (repaint) repaint();
++            lock.lock();
++            continue;
++        }
++        if (!mFast) {
++            mCondition.wait(lock);
++            continue;
++        }
++        const nsecs_t now = systemTime();
++        const nsecs_t due = mMotionEnd + mConfig.end;
++        const bool held = mConfig.ime && mImeVisible;
++        if (held) {
++            // The keyboard is up; onComposite wakes us when that changes.
++            mCondition.wait(lock);
++            continue;
++        }
++        if (now < due) {
++            mTouchHoldSince = 0; // moving again
++            mCondition.wait_for(lock, std::chrono::nanoseconds(due - now));
++            continue;
++        }
++        // Keep FAST while a finger is still resting on the screen so the settle repaint does not
++        // immediately re-enter FAST and oscillate every 700 ms; but only for touchHold: a thumb
++        // resting while reading (or a touch that never ended for us) must not keep the screen in
++        // FAST's one-bit cheap pass. Once it has run out, the touch alone doesn't bring FAST back.
++        if (mConfig.touchEnabled && base::GetBoolProperty(kTouchProperty, false)) {
++            if (mTouchHoldSince == 0) mTouchHoldSince = now;
++            if (now - mTouchHoldSince < mConfig.touchHold) {
++                mCondition.wait_for(lock, std::chrono::milliseconds(100));
++                continue;
++            }
++            mTouchHoldExpired = true;
++            mExpiredTouchSerial = touchSerial();
++            ALOGI("finger resting for %d ms: back to the normal mode",
++                  static_cast<int>(ns2ms(now - mTouchHoldSince)));
++        }
++        mTouchHoldSince = 0;
++        // The screen is still: back to the user's mode, and one repaint in it. The composer
++        // skips a composite without new buffers, so the repaint goes out with its one-shot in
++        // that mode (otherwise the panel keeps the last FAST frame until the composer's own idle
++        // refresh ~0.6 s later).
++        if (readMode() == mWritten && modeSerial() == mWrittenSerial) {
++            settleBars();
++            writeMode(mBase);
++            if (mConfig.settleForce) {
++                base::SetProperty(kForceModeProperty, std::to_string(mBase != 0 ? mBase : 0xb2));
++                mSettleArmed = now;
++            }
++        }
++        mFast = false;
++        mStreak = 0;
++        mLastFrame = 0; // the repaint must not count as motion
++        mLastMotionFrame = 0;
++        const auto repaint = mRepaint;
++        lock.unlock();
++        if (repaint) repaint();
++        lock.lock();
++    }
++}
++
++} // namespace android
+diff --git a/services/surfaceflinger/DisplayHardware/EinkMotion.h b/services/surfaceflinger/DisplayHardware/EinkMotion.h
+new file mode 100644
+index 0000000..5146d02
+--- /dev/null
++++ b/services/surfaceflinger/DisplayHardware/EinkMotion.h
+@@ -0,0 +1,178 @@
++/*
++ * Copyright (C) 2026 The LineageOS Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++#pragma once
++
++#include <condition_variable>
++#include <functional>
++#include <mutex>
++#include <thread>
++
++#include <sys/system_properties.h>
++#include <utils/Timers.h>
++
++namespace android {
++
++// Fast e-ink mode while the screen moves or the keyboard is up, for the XRZ e-ink composer
++// (Bigme HiBreak Pro). The composer takes its refresh mode from vendor.xrz.global_refresh_mode
++// on every commit. NORMAL (DU) shows a frame every ~120 ms, FAST (A2) every ~36 ms, both on the
++// kernel's self-cleaning path. This class switches the property to FAST while frames arrive in a
++// row or while the input method is visible, then puts the previous mode back and asks for one
++// repaint, so the still screen is drawn in the mode the user chose.
++//
++// Sleep screen: going to sleep and waking up rearrange the whole screen in several steps
++// (keyguard, doze transition, the sleep screen itself), and the panel would show each of them.
++// system_server sets vendor.xrz.hibreak_sleep at the very start of either change. From the next
++// composite on, the composer's panel updates are held back (vendor.xrz.disable_commit) until the
++// frames stop, then the finished screen is shown in one update: going to sleep as one clean
++// full refresh (GC16, no ghosts of the app left under the clock); the minute updates then go
++// out in the Normal mode (one-bit, only the changed pixels move, no flash), whatever mode the
++// user chose for apps. Waking up shows the unlocked screen in one
++// normal update.
++class EinkMotion {
++public:
++    // debug.sf.eink_motion, read once.
++    static bool enabled();
++    static EinkMotion& get();
++
++    // Called once, with a thread-safe function that makes SurfaceFlinger composite again.
++    void setRepaint(std::function<void()> repaint);
++
++    // Called on the main thread for every composite, before it is presented. damage: the share
++    // of the screen that layers with a new buffer cover in this frame (0..1). barsVisible: the
++    // status bar is on screen (an app showing a page full screen hides it).
++    void onComposite(bool imeVisible, float damage = 1.f, bool barsVisible = false);
++
++private:
++    EinkMotion() = default;
++
++    struct Config {
++        bool motion = true;      // vendor.xrz.hibreak_motion_fast
++        bool ime = true;         // vendor.xrz.hibreak_ime_fast
++        // A finger is on the screen (vendor.xrz.hibreak_touch, set by system_server), and
++        // frames composed meanwhile go FAST at once (debug.sf.eink_motion.touch, default on).
++        bool touchEnabled = true;
++        bool touchDown = false;
++        // A finger resting on the still screen keeps FAST for at most this long after the motion
++        // ended (debug.sf.eink_motion.touch_hold_ms); then the screen is drawn in the user's mode
++        // and the touch alone doesn't bring FAST back until the next touch.
++        nsecs_t touchHold = 0;
++        // With a finger down, frames closer together than this count as motion (a slow app being
++        // dragged); a cursor blink (500 ms) doesn't (debug.sf.eink_motion.touch_gap_ms).
++        nsecs_t touchGap = 0;
++        uint32_t fastMode = 0xb7; // debug.sf.eink_motion.mode (HiBreak S Hyper)
++        uint32_t frames = 3;     // debug.sf.eink_motion.frames
++        nsecs_t gap = 0;         // debug.sf.eink_motion.gap_ms
++        nsecs_t end = 0;         // debug.sf.eink_motion.end_ms
++        // A frame counts as motion only if it changes at least this share of the screen
++        // (debug.sf.eink_motion.min_area_pct, 0 = every frame), or a finger touched the screen
++        // within touchRecent (debug.sf.eink_motion.touch_recent_ms; flings run on after the
++        // finger lifts). A playing video, GIF or spinner then no longer holds the panel in FAST.
++        float minArea = 0.3f;
++        nsecs_t touchRecent = 0;
++        // When the motion ends, the user's mode goes out with the composer's one-shot
++        // (debug.sf.eink_motion.settle_force): the composer skips a repaint without new buffers,
++        // so without it the panel kept the last FAST frame until its own idle refresh.
++        bool settleForce = true;
++        // Clear (GC16, flashing): new content without a finger on the screen (a page turn) is
++        // held back from its first frame and shown as one clean refresh once its frames stop for
++        // cleanQuiet, instead of FAST frames and a clean refresh 0.7 s later
++        // (debug.sf.eink_motion.clean_hold_ms, 0 = FAST as in the other modes). Motion that goes
++        // on for longer than the hold goes FAST.
++        nsecs_t cleanHold = 0;
++        nsecs_t cleanQuiet = 0;  // debug.sf.eink_motion.clean_quiet_ms
++        // Clear only for pages: while the status bar is on screen (an e-reader's menu, library or
++        // settings, the notification shade), barsMode instead, which doesn't flash; readers show
++        // their pages full screen (debug.sf.eink_motion.reading_bars, .reading_bars_mode).
++        bool readingBars = true;
++        uint32_t barsMode = 0xb2;
++
++        // Sleep screen (see the class comment). vendor.xrz.hibreak_sleep is set by
++        // system_server; the rest are debug.sf.eink_sleep.* for tuning without a build.
++        bool sleep = true;           // debug.sf.eink_sleep
++        bool asleep = false;         // vendor.xrz.hibreak_sleep
++        uint32_t sleepMode = 0xb2;   // .mode: refresh mode while asleep, 0 = the user's
++        uint32_t sleepClean = 4;     // .clean: one-shot waveform for the sleep image, 0 = none
++        nsecs_t armDelay = 0;       // .arm_ms: when the one-shot is armed during the hold
++        uint32_t wakeMode = 0xb2;    // .wake_mode: one-shot mode for the first picture awake
++        nsecs_t sleepQuiet = 0;      // .quiet_ms: no frame for this long = the UI has settled
++        nsecs_t sleepMin = 0;        // .min_ms / .max_ms: bounds of the freeze going to sleep
++        nsecs_t sleepMax = 0;
++        nsecs_t wakeMin = 0;         // .wake_min_ms / .wake_max_ms: the same when waking up
++        nsecs_t wakeMax = 0;
++    };
++
++    void reloadConfigIfChanged();
++    uint32_t readMode();
++    uint32_t modeSerial();
++    uint32_t touchSerial();
++    void writeMode(uint32_t mode);
++    bool isFast(uint32_t mode) const;
++    static bool isFlashing(uint32_t mode);
++    void beginTurnHold(uint32_t turnBase, nsecs_t now);
++    void threadLoop();
++    void beginSleepTransition(bool asleep, nsecs_t now);
++    void applySleepMode();
++    void startBars(uint32_t base);
++    void endBars();
++    void settleBars();
++
++    std::mutex mMutex;
++    std::condition_variable mCondition;
++    bool mStarted = false;
++    std::function<void()> mRepaint;
++    Config mConfig;
++    uint32_t mPropSerial = 0xffffffffu;
++    const prop_info* mModeProp = nullptr;
++    const prop_info* mTouchProp = nullptr;
++
++    nsecs_t mLastFrame = 0;
++    nsecs_t mLastMotionFrame = 0; // the last frame that counted as motion
++    nsecs_t mLastTouch = 0;       // the last composite with a finger down
++    nsecs_t mSettleArmed = 0;     // when the settle one-shot was armed, 0 = not armed
++    // Last timestamp that extends the FAST exit countdown (not reset by slow 500 ms cursor blinks).
++    nsecs_t mMotionEnd = 0;
++    uint32_t mStreak = 0;
++    bool mImeVisible = false;
++    bool mImePublished = false;
++    bool mFast = false;    // the property holds our fast mode
++    uint32_t mBase = 0;    // the mode to put back
++    uint32_t mWritten = 0; // what we wrote, to notice when someone else changes the mode
++    uint32_t mWrittenSerial = 0;
++    nsecs_t mTouchHoldSince = 0;       // a resting finger holds FAST since then, 0 = no hold
++    bool mTouchHoldExpired = false;    // the hold ran out during this touch
++    uint32_t mExpiredTouchSerial = 0;  // vendor.xrz.hibreak_touch's serial when it ran out
++
++    bool mAsleep = false;         // the last vendor.xrz.hibreak_sleep acted on
++    bool mFrozen = false;         // the composer's panel updates are held back
++    bool mFreezeForSleep = false; // the freeze is for going to sleep (not for waking up)
++    bool mFreezeForTurn = false;  // the freeze holds a short animation in Clear (a page turn)
++    uint32_t mTurnBase = 0;       // the flashing mode the held animation is shown in
++    nsecs_t mTurnReleased = 0;    // when the last hold was let go
++    nsecs_t mFreezeStart = 0;
++    bool mSleepModeSet = false;   // the property holds our sleep mode
++    uint32_t mSleepBase = 0;      // the mode to put back when waking up
++    uint32_t mSleepWritten = 0;
++    uint32_t mSleepWrittenSerial = 0;
++    bool mForceArmed = false;     // the one-shot for the first picture after the hold is set
++
++    bool mBarsVisible = false;    // the status bar was on screen in the last composite
++    bool mBarsActive = false;     // the property holds barsMode in place of the flashing mode
++    uint32_t mBarsBase = 0;       // the flashing mode it stands in for
++    bool mTurnToBars = false;     // the status bar came up during a held page turn
++};
++
++} // namespace android
+diff --git a/services/surfaceflinger/DisplayHardware/FramebufferSurface.cpp b/services/surfaceflinger/DisplayHardware/FramebufferSurface.cpp
+index 709dd9b..41e79d8 100644
+--- a/services/surfaceflinger/DisplayHardware/FramebufferSurface.cpp
++++ b/services/surfaceflinger/DisplayHardware/FramebufferSurface.cpp
+@@ -136,7 +136,7 @@ status_t FramebufferSurface::advanceFrame(float hdrSdrRatio) {
+         hwcBuffer = mCurrentBuffer; // HWC hasn't previously seen this buffer in this slot
+     }
+     status_t result = mHwc.setClientTarget(mDisplayId, mCurrentBufferSlot, mCurrentFence, hwcBuffer,
+-                                           mDataspace, hdrSdrRatio);
++                                           mDataspace, hdrSdrRatio, item.mSurfaceDamage);
+     if (result != NO_ERROR) {
+         ALOGE("error posting framebuffer: %s (%d)", strerror(-result), result);
+         return result;
+diff --git a/services/surfaceflinger/DisplayHardware/HWC2.cpp b/services/surfaceflinger/DisplayHardware/HWC2.cpp
+index ecaf888..52a118d 100644
+--- a/services/surfaceflinger/DisplayHardware/HWC2.cpp
++++ b/services/surfaceflinger/DisplayHardware/HWC2.cpp
+@@ -468,12 +468,17 @@ Error Display::setActiveConfigWithConstraints(hal::HWConfigId configId,
+ 
+ Error Display::setClientTarget(uint32_t slot, const sp<GraphicBuffer>& target,
+                                const sp<Fence>& acquireFence, Dataspace dataspace,
+-                               float hdrSdrRatio) {
+-    // TODO: Properly encode client target surface damage
++                               float hdrSdrRatio, const Region& damage) {
++    // Full-buffer damage is encoded as zero rects for HWC.
++    std::vector<Hwc2::IComposerClient::Rect> hwcDamage;
++    if (!(damage.isRect() && damage.getBounds() == Rect::INVALID_RECT)) {
++        for (const Rect& r : damage) {
++            hwcDamage.push_back({r.left, r.top, r.right, r.bottom});
++        }
++    }
+     int32_t fenceFd = acquireFence->dup();
+-    auto intError =
+-            mComposer.setClientTarget(mId, slot, target, fenceFd, dataspace,
+-                                      std::vector<Hwc2::IComposerClient::Rect>(), hdrSdrRatio);
++    auto intError = mComposer.setClientTarget(mId, slot, target, fenceFd, dataspace, hwcDamage,
++                                              hdrSdrRatio);
+     return static_cast<Error>(intError);
+ }
+ 
+diff --git a/services/surfaceflinger/DisplayHardware/HWC2.h b/services/surfaceflinger/DisplayHardware/HWC2.h
+index 5b2c644..b6f3d66 100644
+--- a/services/surfaceflinger/DisplayHardware/HWC2.h
++++ b/services/surfaceflinger/DisplayHardware/HWC2.h
+@@ -158,7 +158,8 @@ public:
+     [[nodiscard]] virtual hal::Error setClientTarget(
+             uint32_t slot, const android::sp<android::GraphicBuffer>& target,
+             const android::sp<android::Fence>& acquireFence, hal::Dataspace dataspace,
+-            float hdrSdrRatio) = 0;
++            float hdrSdrRatio,
++            const android::Region& damage = android::Region::INVALID_REGION) = 0;
+     [[nodiscard]] virtual hal::Error setColorMode(hal::ColorMode mode,
+                                                   hal::RenderIntent renderIntent) = 0;
+     [[nodiscard]] virtual hal::Error setColorTransform(const android::mat4& matrix) = 0;
+@@ -262,7 +263,9 @@ public:
+     hal::Error present(android::sp<android::Fence>* outPresentFence) override;
+     hal::Error setClientTarget(uint32_t slot, const android::sp<android::GraphicBuffer>& target,
+                                const android::sp<android::Fence>& acquireFence,
+-                               hal::Dataspace dataspace, float hdrSdrRatio) override;
++                               hal::Dataspace dataspace, float hdrSdrRatio,
++                               const android::Region& damage =
++                                       android::Region::INVALID_REGION) override;
+     hal::Error setColorMode(hal::ColorMode, hal::RenderIntent) override;
+     hal::Error setColorTransform(const android::mat4& matrix) override;
+     hal::Error setOutputBuffer(const android::sp<android::GraphicBuffer>&,
+diff --git a/services/surfaceflinger/DisplayHardware/HWComposer.cpp b/services/surfaceflinger/DisplayHardware/HWComposer.cpp
+index f732d25..ffdf031 100644
+--- a/services/surfaceflinger/DisplayHardware/HWComposer.cpp
++++ b/services/surfaceflinger/DisplayHardware/HWComposer.cpp
+@@ -522,12 +522,14 @@ void HWComposer::setVsyncEnabled(PhysicalDisplayId displayId, hal::Vsync enabled
+ 
+ status_t HWComposer::setClientTarget(HalDisplayId displayId, uint32_t slot,
+                                      const sp<Fence>& acquireFence, const sp<GraphicBuffer>& target,
+-                                     ui::Dataspace dataspace, float hdrSdrRatio) {
++                                     ui::Dataspace dataspace, float hdrSdrRatio,
++                                     const Region& damage) {
+     RETURN_IF_INVALID_DISPLAY(displayId, BAD_INDEX);
+ 
+     ALOGV("%s for display %s", __FUNCTION__, to_string(displayId).c_str());
+     auto& hwcDisplay = mDisplayData[displayId].hwcDisplay;
+-    auto error = hwcDisplay->setClientTarget(slot, target, acquireFence, dataspace, hdrSdrRatio);
++    auto error = hwcDisplay->setClientTarget(slot, target, acquireFence, dataspace, hdrSdrRatio,
++                                             damage);
+     RETURN_IF_HWC_ERROR(error, displayId, BAD_VALUE);
+     return NO_ERROR;
+ }
+diff --git a/services/surfaceflinger/DisplayHardware/HWComposer.h b/services/surfaceflinger/DisplayHardware/HWComposer.h
+index bbdb2d5..957fdae 100644
+--- a/services/surfaceflinger/DisplayHardware/HWComposer.h
++++ b/services/surfaceflinger/DisplayHardware/HWComposer.h
+@@ -168,7 +168,8 @@ public:
+ 
+     virtual status_t setClientTarget(HalDisplayId, uint32_t slot, const sp<Fence>& acquireFence,
+                                      const sp<GraphicBuffer>& target, ui::Dataspace,
+-                                     float hdrSdrRatio) = 0;
++                                     float hdrSdrRatio,
++                                     const Region& damage = Region::INVALID_REGION) = 0;
+ 
+     // Present layers to the display and read releaseFences.
+     virtual status_t presentAndGetReleaseFences(
+@@ -391,7 +392,8 @@ public:
+ 
+     status_t setClientTarget(HalDisplayId, uint32_t slot, const sp<Fence>& acquireFence,
+                              const sp<GraphicBuffer>& target, ui::Dataspace,
+-                             float hdrSdrRatio) override;
++                             float hdrSdrRatio,
++                             const Region& damage = Region::INVALID_REGION) override;
+ 
+     // Present layers to the display and read releaseFences.
+     status_t presentAndGetReleaseFences(
+diff --git a/services/surfaceflinger/ScreenCaptureOutput.cpp b/services/surfaceflinger/ScreenCaptureOutput.cpp
+index f7a7709..28fabe6 100644
+--- a/services/surfaceflinger/ScreenCaptureOutput.cpp
++++ b/services/surfaceflinger/ScreenCaptureOutput.cpp
+@@ -15,6 +15,8 @@
+  */
+ 
+ #include "ScreenCaptureOutput.h"
++
++#include <android-base/properties.h>
+ #include "ScreenCaptureRenderSurface.h"
+ #include "common/include/common/FlagManager.h"
+ #include "ui/Rotation.h"
+@@ -85,6 +87,17 @@ renderengine::DisplaySettings ScreenCaptureOutput::generateClientCompositionDisp
+             compositionengine::impl::Output::generateClientCompositionDisplaySettings(buffer);
+     clientCompositionDisplay.clip = mSourceCrop;
+ 
++    // E-ink: a screenshot shows what the apps drew, not the panel's black-and-white version of
++    // it; debug.sf.eink_enhance.capture=1 keeps the enhancement, for tuning it.
++    if (base::GetBoolProperty("debug.sf.eink_enhance.capture", false)) {
++        applyEinkEnhance(clientCompositionDisplay);
++    } else {
++        clientCompositionDisplay.einkEnhanceStrength = 0.f;
++        clientCompositionDisplay.einkBlack = 0.f;
++        clientCompositionDisplay.einkWhite = 1.f;
++        clientCompositionDisplay.einkRender = 0;
++    }
++
+     auto renderIntent = static_cast<ui::RenderIntent>(clientCompositionDisplay.renderIntent);
+     if (mDimInGammaSpaceForEnhancedScreenshots && renderIntent != ui::RenderIntent::COLORIMETRIC &&
+         renderIntent != ui::RenderIntent::TONE_MAP_COLORIMETRIC) {
+diff --git a/services/surfaceflinger/SurfaceFlinger.cpp b/services/surfaceflinger/SurfaceFlinger.cpp
+index 0ab1a9b..2e4cad1 100644
+--- a/services/surfaceflinger/SurfaceFlinger.cpp
++++ b/services/surfaceflinger/SurfaceFlinger.cpp
+@@ -137,6 +137,7 @@
+ #include "Display/DisplayIdentification.h"
+ #include "DisplayDevice.h"
+ #include "DisplayHardware/ComposerHal.h"
++#include "DisplayHardware/EinkMotion.h"
+ #include "DisplayHardware/FramebufferSurface.h"
+ #include "DisplayHardware/Hal.h"
+ #include "DisplayHardware/VirtualDisplay/LegacyVirtualDisplaySurface.h"
+@@ -556,6 +557,11 @@ SurfaceFlinger::SurfaceFlinger(Factory& factory) : SurfaceFlinger(factory, SkipI
+     mIgnoreHwcPhysicalDisplayOrientation =
+             base::GetBoolProperty("debug.sf.ignore_hwc_physical_display_orientation"s, false);
+ 
++    // Start with forced client (GPU) composition, like developer-option transaction 1008. For
++    // composers that can't handle device composition of rotated layers (MT6877 e-ink: the MDP
++    // rotation path never completes its fences).
++    mDebugDisableHWC = base::GetBoolProperty("debug.sf.force_client_composition"s, false);
++
+     // We should be reading 'persist.sys.sf.color_saturation' here
+     // but since /data may be encrypted, we need to wait until after vold
+     // comes online to attempt to read the property. The property is
+@@ -944,6 +950,10 @@ void SurfaceFlinger::init() FTL_FAKE_GUARD(kMainThreadContext) {
+           "Initializing graphics H/W...");
+     addTransactionReadyFilters();
+     mTransactionHandler.setTransactionBarrierTtl(std::chrono::seconds(5));
++    if (EinkMotion::enabled()) {
++        // E-ink: a fast refresh mode while the screen moves; scheduleRepaint is thread-safe.
++        EinkMotion::get().setRepaint([this] { scheduleRepaint(); });
++    }
+     Mutex::Autolock lock(mStateLock);
+ 
+     // Get a RenderEngine for the given display / config (can't fail)
+@@ -3240,6 +3250,43 @@ CompositeResultsPerDisplay SurfaceFlinger::composite(
+                                              offloadedLayers);
+     }
+ 
++    if (EinkMotion::enabled()) {
++        // E-ink: tell the motion detector about this frame before the composer commits it, and
++        // whether the input method is on screen (its buffer layer is named "InputMethod#<id>").
++        // The snapshots are held by the layers' front ends while a frame is composited, not by
++        // mLayerSnapshotBuilder.
++        // And how much of the screen changed: the screen area of the damage of layers with a new
++        // buffer (their whole bounds when the damage is unknown), against the largest visible
++        // layer (the screen, for the app or wallpaper behind).
++        // And whether the status bar or the notification shade is on screen (an e-reader shows
++        // its pages full screen, its menus, library and settings with the status bar).
++        bool imeVisible = false;
++        bool barsVisible = false;
++        float changed = 0.f;
++        float screen = 1.f;
++        for (const auto& [layer, layerFE] : layers) {
++            const auto& snapshot = layerFE->mSnapshot;
++            if (!snapshot || !snapshot->isVisible) continue;
++            if (snapshot->name.find("InputMethod#") != std::string::npos) imeVisible = true;
++            if (snapshot->name.find("StatusBar#") != std::string::npos ||
++                snapshot->name.find("NotificationShade#") != std::string::npos) {
++                barsVisible = true;
++            }
++            const FloatRect bounds = snapshot->transformedBounds;
++            if (bounds.isEmpty()) continue;
++            screen = std::max(screen, bounds.getWidth() * bounds.getHeight());
++            if (!snapshot->changes.test(frontend::RequestedLayerState::Changes::Buffer)) continue;
++            FloatRect area = bounds;
++            const Rect damage = snapshot->surfaceDamage.getBounds();
++            if (damage.isValid() && !damage.isEmpty()) {
++                const Rect onScreen = snapshot->geomLayerTransform.transform(damage);
++                area = bounds.intersect(onScreen.toFloatRect());
++            }
++            if (area.isValid()) changed += area.getWidth() * area.getHeight();
++        }
++        EinkMotion::get().onComposite(imeVisible, std::min(1.f, changed / screen), barsVisible);
++    }
++
+     mCompositionEngine->present(mainThreadRefreshArgs);
+ 
+     finalizeReadback(mainThreadRefreshArgs.outputs);
+@@ -3979,6 +4026,15 @@ std::pair<DisplayModes, DisplayModePtr> SurfaceFlinger::loadDisplayModes(
+                                                });
+     ++nextModeId;
+ 
++    // debug.sf.dpi_override (HiBreak Pro): the panel's real density for both axes. Its composer
++    // reports 667.61 x 188.55 dpi for a 300 ppi panel, and everything measured in inches goes
++    // wrong with that, e.g. SystemUI's falsing check wants a swipe of 80 % of the screen height
++    // before the bouncer may stay open. Internal displays only.
++    const int dpiOverride = getHwComposer().getDisplayConnectionType(displayId) ==
++                    ui::DisplayConnectionType::Internal
++            ? base::GetIntProperty("debug.sf.dpi_override"s, 0)
++            : 0;
++
+     DisplayModes newModes;
+     for (const auto& hwcMode : hwcModes) {
+         const auto id = nextModeId++;
+@@ -3989,8 +4045,10 @@ std::pair<DisplayModes, DisplayModePtr> SurfaceFlinger::loadDisplayModes(
+                                      .setResolution({hwcMode.width, hwcMode.height})
+                                      .setVsyncPeriod(hwcMode.vsyncPeriod)
+                                      .setVrrConfig(hwcMode.vrrConfig)
+-                                     .setDpiX(hwcMode.dpiX)
+-                                     .setDpiY(hwcMode.dpiY)
++                                     .setDpiX(dpiOverride > 0 ? static_cast<float>(dpiOverride)
++                                                              : hwcMode.dpiX)
++                                     .setDpiY(dpiOverride > 0 ? static_cast<float>(dpiOverride)
++                                                              : hwcMode.dpiY)
+                                      .setGroup(hwcMode.configGroup)
+                                      .setHdrOutputType(hwcMode.hdrOutputType)
+                                      .build());

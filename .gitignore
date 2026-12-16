@@ -1,0 +1,18 @@
+# Build outputs
+**/out/
+**/build/
+**/build-win/
+*.o
+*.so
+*.apk
+*.idsig
+*.img
+*.zip
+*.log
+*.pb
+
+# Never publish these
+real/
+backup/
+*.keystore
+*.img.gz

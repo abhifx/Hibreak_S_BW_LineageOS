@@ -1,0 +1,33 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: hibreak-local <local@localhost>
+Date: Mon, 14 Dec 2026 19:00:00 +0530
+Subject: [PATCH] sf: client target usable for CPU reads (vendor e-ink copy)
+
+The MT6765 vendor composer copies the 4 MB RGBA client target on the CPU
+before converting it to gray. With the AOSP default usage
+(HW_RENDER | HW_TEXTURE) the gralloc mapping is uncached (~13 MB/s on this
+kernel), so that copy alone costs ~30 ms per frame and caps the panel at
+~25 updates/s.
+
+Adding GRALLOC_USAGE_SW_READ_OFTEN makes gralloc allocate the client target
+cacheable for CPU reads. Measured on the HiBreak (720x1440, 0xB3):
+
+  before: app 50 fps, vendor cur_fps 21, ~39 ms per present
+  after:  app 120-122 fps, vendor cur_fps 57-61, ~15.2 ms per present
+
+A/B with the same tree and everything else unchanged: reverting this one
+line returns the device to 50 fps / cur_fps 21.
+
+diff --git a/services/surfaceflinger/CompositionEngine/src/RenderSurface.cpp b/services/surfaceflinger/CompositionEngine/src/RenderSurface.cpp
+--- a/services/surfaceflinger/CompositionEngine/src/RenderSurface.cpp
++++ b/services/surfaceflinger/CompositionEngine/src/RenderSurface.cpp
+@@ -49,7 +49,8 @@ RenderSurface::~RenderSurface() = default;
+ 
+ namespace impl {
+ 
+-constexpr auto DEFAULT_USAGE = GRALLOC_USAGE_HW_RENDER | GRALLOC_USAGE_HW_TEXTURE;
++constexpr auto DEFAULT_USAGE = GRALLOC_USAGE_HW_RENDER | GRALLOC_USAGE_HW_TEXTURE |
++        GRALLOC_USAGE_SW_READ_OFTEN;
+ 
+ std::unique_ptr<compositionengine::RenderSurface> createRenderSurface(
+         const compositionengine::CompositionEngine& compositionEngine,
