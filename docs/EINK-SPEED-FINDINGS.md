@@ -281,3 +281,42 @@ Also, the Dec 14 `system.img` predates the Dec 16 `system.prop` additions:
 `debug.sf.eink_sleep.mode=0xb1` and `debug.sf.eink_sleep.wake_mode=4` were not
 in the running build and were re-applied with `setprop` at runtime; they need a
 `system.img` rebuild (or the init rc) to survive a reboot.
+
+## The HWC shim was the fps cap: pure passthrough is the fix (2026-12-23)
+
+The `hwcomposer.mtk_common.so` shim (see PORT-PLAN) was costing more than it
+saved. Its `setClientTarget` hook copies the 4 MB client target with `memcpy`
+(~27 ms average), waits only 40 ms for the `gray_helper` xproc fence, then
+falls back to the vendor CPU converter, which logs `convertToGray` at ~43 ms.
+That serializes the composer to ~24 fps no matter what SF or the panel mode is
+doing.
+
+The shim reads all `vendor.debug.hwc.shim.*` knobs once in `shim_open()` ->
+`read_knobs()`, so live `setprop` has no effect until the composer HAL is
+restarted. `vendor.debug.hwc.shim.disable=1` makes it log `disabled: pure
+passthrough` and return the unmodified `hwcomposer.mt6765.so` device.
+
+Measured on the v1.0.0 build (composer restart, then bench):
+
+| | app fps (EinkBench) | `convertToGray` | commit interval (`mode=11`) |
+|---|---|---|---|
+| shim active (default) | ~24 | 43 ms | slow, shim-limited |
+| **shim disabled** | **118-132** | **2-3 ms** | **~15 ms (~65-75/s)** |
+
+Settings `gfxinfo` p50 stays ~57-65 ms either way: that is SurfaceFlinger
+buffer queueing, not the composer, so don't use it to judge this fix.
+
+`configs/props/system.prop` now sets `vendor.debug.hwc.shim.disable=1`, so the
+shim loads in passthrough on every boot (verified after reboot: prop=1,
+EinkBench 112-122 fps). Keep the shim binary and bind mount in place for now;
+this is a one-line revert if the shim's other modes are ever needed.
+
+### Recovery: ~60 s reboot loop after experimenting on the device
+
+After an `adb remount` overlayfs edit the device fell into a kernel-panic
+reboot loop (reset every ~60 s, `sys.boot.reason=kernel_panic`, pstore
+empty). Clearing the overlay mounts was not enough. A clean flash of the
+release images plus `fastboot -w` (wipe `/data` and `/metadata`) recovered it;
+the loop did not come back on the next several reboots. If it happens again,
+get to fastbootd quickly (`adb reboot fastboot` in the boot window) and wipe
+data rather than chasing kernel logs.

@@ -107,6 +107,12 @@ bluetooth.profile.sap.server.enabled=true
 # HWC xproc shim (hwcomposer.mtk_common.so + gray_helper)
 # ---------------------------------------------------------------------------
 debug.sf.luma_sampling=0
+# The shim is the bottleneck: its 4 MB client-target memcpy plus a 40 ms
+# xproc fence wait falls back to the vendor CPU converter (convertToGray
+# 43 ms), capping the panel at ~24 fps. Pure passthrough + the SF cached
+# client-target patch converts in 2-3 ms and benches 118-132 fps.
+# See docs/EINK-SPEED-FINDINGS.md, "The HWC shim was the fps cap".
+vendor.debug.hwc.shim.disable=1
 vendor.debug.hwc.shim.log=1
 vendor.debug.hwc.shim.log_every=60
 vendor.debug.hwc.shim.fast=0
