@@ -120,6 +120,12 @@ class EinkPolicy {
                 applyMode();
             }
         }, power, Context.RECEIVER_NOT_EXPORTED);
+        // E-ink cannot animate usefully: window/transition scales default to 0 from the
+        // SettingsProviderHiBreak overlay, but animator_duration_scale has no provider
+        // default resource, so seed it once (system uid) if it was never set.
+        if (Settings.Global.getString(mResolver, Settings.Global.ANIMATOR_DURATION_SCALE) == null) {
+            Settings.Global.putFloat(mResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 0f);
+        }
         Eink.applyFixedSettings();
         updateTopPackage();
         applyAll();
