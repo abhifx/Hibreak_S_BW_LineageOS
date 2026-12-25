@@ -2,14 +2,14 @@
 """Patch stock HiBreak S hwcomposer.mt6765.so (sha256 51827cc3...) into fs16."""
 import sys, hashlib
 STOCK_SHA = "51827cc37c89dc4aef99b0da39f5200e13fa92014c1b7d04c6b41ff4c26200c6"
-OUT_SHA = "b66386cfc7506df77a19a600cfc35339ceffb7a5d654b44f000e80f648d405c4"
+OUT_SHA = "e280bc241958cc403be8f85598565efb19380d8b08a56975a820e1b8dfd60f6a"
 src, dst = sys.argv[1], sys.argv[2]
 d = bytearray(open(src, "rb").read())
 assert hashlib.sha256(d).hexdigest() == STOCK_SHA, "not the stock composer"
 patches = [
     (0xa0cb0, bytes.fromhex("162303f9"), bytes.fromhex("1f2003d5")),  # NOP prevDst store
     (0xee5d8, bytes.fromhex("883e40b91f11007121010054880a40b91fc50271"),
-              bytes.fromhex("880a40b9891680521fc502710411497a0419447a")),  # gate b1/b4/4
+              bytes.fromhex("880a40b909c502513f0d00710489447a1f2003d5")),  # gate b1..b4 + 4
 ]
 for off, old, new in patches:
     assert d[off:off+len(old)] == old, f"unexpected bytes at {off:#x}"

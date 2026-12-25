@@ -3,8 +3,9 @@
 #
 # Three patches are installed:
 #   1. /vendor/lib64/hw/hwcomposer.mt6765.so (tmpfs bind mount):
-#      - enables the vendor imageSmoothing pass for Regal (0xB4),
-#        HD 256 (0xB1) and the GC16 clean refresh (mode 4);
+#      - enables the vendor imageSmoothing pass for HD 256 (0xB1),
+#        Fast (0xB2), Extreme (0xB3), Regal (0xB4) and the GC16 clean
+#        refresh (mode 4);
 #      - fixes the mono-panel prevDst self-lock crash.
 #   2. /system/bin/surfaceflinger (tmpfs bind mount):
 #      - the HD/16-level e-ink shader outputs continuous neutral luma with a
@@ -51,7 +52,7 @@ chmod 644 "$D/mnt/hwcomposer.mt6765.so"
 chcon u:object_r:vendor_file:s0 "$D/mnt/hwcomposer.mt6765.so"
 mount --bind "$D/mnt/hwcomposer.mt6765.so" /vendor/lib64/hw/hwcomposer.mt6765.so
 got=$(sha256sum /vendor/lib64/hw/hwcomposer.mt6765.so | cut -d" " -f1)
-[ "$got" = "b66386cfc7506df77a19a600cfc35339ceffb7a5d654b44f000e80f648d405c4" ] || {
+[ "$got" = "e280bc241958cc403be8f85598565efb19380d8b08a56975a820e1b8dfd60f6a" ] || {
   echo "unexpected composer hash: $got" >&2; exit 1; }
 
 # --- image processing library (column-major serpentine FS) ---

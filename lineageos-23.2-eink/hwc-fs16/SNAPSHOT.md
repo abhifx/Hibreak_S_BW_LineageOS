@@ -1,4 +1,4 @@
-# Snapshot: 2026-12-25 — best-looking full-ramp implementation
+# Snapshot: 2026-12-25 — best-looking full-ramp implementation (Regal/HD + Fast/Extreme gate)
 
 This is the exact state the user called "best looking till date" / "full ramp
 look nice, only problem mid tones have noise" (HiBreak S B531D1W2GFSA006000183,
@@ -24,8 +24,8 @@ persistent).
 
 ## Exact hashes in this snapshot
 
-- `hwcomposer.mt6765.fs16.so`:
-  `b66386cfc7506df77a19a600cfc35339ceffb7a5d654b44f000e80f648d405c4`
+- `hwcomposer.mt6765.fs16.so` (gate accepts `0xb1..0xb4` + `0x4`):
+  `e280bc241958cc403be8f85598565efb19380d8b08a56975a820e1b8dfd60f6a`
 - `surfaceflinger.fs16.bin`:
   `6141cfefad587e9484c9d39dbcf92aee44e69c9cb3a722585d4de3acd9483996`
 - `libimage_process.coldither.so`:
@@ -35,7 +35,9 @@ persistent).
 
 ## Active display configuration at snapshot time
 
-- Speed mode: `regal` (`vendor.xrz.global_refresh_mode=180`)
+- Default speed mode: `regal` (`vendor.xrz.global_refresh_mode=180`); the same
+  pipeline now also applies in Fast (`178`/`0xB2`) and Extreme (`179`/`0xB3`),
+  with HWC `dither=0` (kernel `dither=0(def=3)`) and smoothing active.
 - `vendor.xrz.hwc.image_smoothing_suppoort=1`
 - `debug.sf.eink_render=3`
 - `debug.sf.eink_enhance=100`
@@ -54,6 +56,10 @@ persistent).
 - Last verified HWC ramp dump at this configuration had 24 solid `0` columns
   at the left and 21 solid `255` columns at the right, and the 16-level bars
   mapped exactly.
+- Verified mode logs after the gate extension: Regal/HD `0xb1`/`0xb4`
+  `dither=0(def=0)`, Fast `0xb2` and Extreme `0xb3` `dither=0(def=3)` (HWC
+  normal commit `dither=0`), all with `processImage: smoothing spend`; Hyper
+  `0x11` and A2 `0x10` stay outside the gate without smoothing.
 
 Original stock paths are restored by reboot or `revert.sh`; the originals are
 also kept in the repo (`build/eink/hwcomposer.mt6765.so`, `/tmp/opencode/sf-device.bin`,

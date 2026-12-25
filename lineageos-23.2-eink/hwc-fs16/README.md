@@ -4,8 +4,9 @@ Date: 2026-12-25. Target: HiBreak S `B531D1W2GFSA006000183`, LineageOS 23.2
 device build `HIBREAK-LOS23.2-20261213.9`.
 
 This enables the vendor composer's own HiBreak-Pro Floyd–Steinberg 16-level
-image smoothing path in **Regal** (and **HD 256** and the GC16 clean refresh),
-with a SurfaceFlinger shader patch so SF outputs continuous neutral luma, and
+image smoothing path in **Regal**, **HD 256**, **Fast**, **Extreme** and the
+GC16 clean refresh, with a SurfaceFlinger shader patch so SF outputs continuous
+neutral luma, and
 a patched `libimage_process.so` whose Floyd–Steinberg worker scans columns in
 serpentine order on the landscape composer buffer. It requires no ROM build and
 no partition write: the stock `/vendor/lib64/hw/hwcomposer.mt6765.so`,
@@ -157,9 +158,10 @@ The source and raw code are kept beside the binary as
   bands); each strip runs its own serpentine column-major diffusion. Host
   simulation: column-error RMS 0.76 code at ±2 jitter, 0.89 plain; ±1 keeps
   most of the band reduction with half the jitter noise.
-- Performance on the device: HWC logs `processImage: smoothing spend: 37–38 ms`
+- Performance on the device: HWC logs `processImage: smoothing spend: 35–51 ms`
   for the 1440×720 frame (stock row-major FS was 11–14 ms). That fits the 8 fps
-  Regal/HD grey waveform budget; fast modes bypass the smoothing gate.
+  Regal/HD grey waveform budget; Fast/Extreme also enter this gate after the
+  2026-12-25 extension and use the same FS16 image with `dither=0`.
 
 ### Mode-aware tone (`gamma-watch.sh`)
 
@@ -180,7 +182,7 @@ adb shell setprop debug.sf.eink.fs_gamma_x100 140
 ```
 The watcher applies it on its next 10 ms poll; SF reads it on the next frame.
 
-## Patch (`hwcomposer.mt6765.fs16.so`, sha256 `b66386cf…`)
+## Patch (`hwcomposer.mt6765.fs16.so`, sha256 `e280bc241958cc403be8f85598565efb19380d8b08a56975a820e1b8dfd60f6a`)
 
 All changes are in `/vendor/lib64/hw/hwcomposer.mt6765.so` (file offsets =
 vaddrs; `.text` is mapped 1:1):
@@ -192,18 +194,23 @@ vaddrs; `.text` is mapped 1:1):
    disabled; for unchanged content the FS result is deterministic and
    identical frame to frame. This is the one behavioural trade-off.)
 2. `0xee5d8`..`0xee5ec` in `CommitPolicy::setCommitInfoForJob`: replace the
-   `dither==4 && mode==0xb1` test with `mode ∈ {0xb1, 0xb4, 0x4}`:
+   `dither==4 && mode==0xb1` test with `mode ∈ {0xb1, 0xb2, 0xb3, 0xb4, 0x4}`
+   (HD 256, Fast, Extreme, Regal and GC16 clean):
    ```asm
    ldr  w8, [x20, #0x8]      ; CommitInfo.mode
-   mov  w9, #0xb4
-   cmp  w8, #0xb1
-   ccmp w8, w9, #4, ne       ; also accept Regal (0xb4)
-   ccmp w8, #4, #4, ne       ; also accept GC16 clean (0x4)
+   sub  w9, w8, #0xb1
+   cmp  w9, #3               ; b1..b4?
+   ccmp w8, #4, #4, hi       ; if outside b1..b4, accept only mode 4
+   nop                       ; flags stay Z=1 for accepted modes
    b.ne 0xee604              ; not a smoothed mode
-   nop
    ```
    The existing `image_smoothing_suppoort == 1 && !scrolling` checks and the
-   `dither=0; CommitInfo+0x8a=1` action are unchanged.
+   `dither=0; CommitInfo+0x8a=1` action are unchanged. The previous gate only
+   matched `{b1, b4, 4}`, so Fast (`b2`) and Extreme (`b3`) never entered
+   `imageSmoothing` and the kernel used its Atkinson-style default
+   `dither=3(def=3)`, which crushed the grey ramp. With the extended gate,
+   HWC commits their smoothed frame with `dither=0`; the kernel log shows
+   `dither=0(def=3)` (requested value 0, built-in fast-waveform default 3).
    `mode=4` is the one-shot GC16 force refresh used by HiBreakParts "Refresh
    now" / "Clear Ghosting" / the e-ink refresh tile. Before this, the refresh
    frame bypassed `imageSmoothing` and (with `debug.sf.eink_render=2`) was
@@ -217,21 +224,28 @@ vaddrs; `.text` is mapped 1:1):
 
 With `vendor.xrz.hwc.image_smoothing_suppoort=1`, `debug.sf.eink_render=3`,
 `debug.sf.eink_enhance=100`, `debug.sf.eink_kernel_dither=1` (stock, kernel
-`global_dither=0`) and speed mode Regal or HD 256:
+`global_dither=0`):
 
-- Regal commit: `normal commit: mode=b4, dither=0` (or `b1` for the
-  HD/Regal-mapped path); kernel `mode=0xb4(map=0xb4), dither=0(def=0)`.
+- Regal commit: `normal commit: mode=b4` (or `b1` for the HD/Regal-mapped
+  path), `dither=0`; kernel `mode=0xb4(map=0xb4)` / `mode=0xb1(map=0x84)`,
+  `dither=0(def=0)`.
 - HD 256 commit: `normal commit: mode=b1, dither=0`; kernel
   `mode=0xb1(map=0x84), dither=0(def=0)`.
+- Fast (178): `normal commit: mode=b2, dither=0`; kernel
+  `mode=0xb2(map=0x2), dither=0(def=3)`. Before the gate extension this was
+  `normal commit: mode=b2, dither=3` / kernel `dither=3(def=3)`.
+- Extreme (179): `normal commit: mode=b3, dither=0`; kernel
+  `mode=0xb3(map=0x11), dither=0(def=3)`. Before the gate extension this was
+  `normal commit: mode=b3, dither=3` / kernel `dither=3(def=3)`.
 - Manual refresh / Clear Ghosting: commit `mode=4, dither=0`, update area
-  full screen, **with** `processImage: smoothing spend: 37–38 ms`; kernel
+  full screen, **with** `processImage: smoothing spend: 35–51 ms`; kernel
   `mode=0x4(map=0x4), dither=0(def=0), area(0,0)~(1439,719)`. The refresh
   frame therefore carries the FS16 final rendering and still runs GC16.
-- HWC logs `processImage: smoothing spend: 37–38 ms` (enable with
+- HWC logs `processImage: smoothing spend: 35–51 ms` (enable with
   `persist.vendor.debug.hwc.log=V`; default threshold `I` hides D lines).
-- No crash over repeated frames or repeated refreshes; other modes
-  (Fast/Extreme) keep their stock kernel dither because `global_dither`
-  stays 0 and the gate only matches 0xb1/0xb4/0x4.
+- No crash over repeated frames or repeated refreshes; Hyper/A2 (`0x11`/`0x10`)
+  remain outside the gate (no `smoothing spend`, unchanged stock behaviour).
+  The gate only matches `0xb1..0xb4` and `0x4`; `global_dither` stays 0.
 
 ## Apply / revert
 
@@ -247,8 +261,9 @@ and starts `gamma-watch.sh`, sets `vendor.xrz.hwc.image_smoothing_suppoort=1`,
 `debug.sf.eink.fs_gamma_x100=100` and `debug.sf.eink_kernel_dither=1`, and
 restarts `vendor.hwcomposer-2-1` (SurfaceFlinger restarts with it; the
 framework comes back after a few seconds). After it comes back, select
-**Regal** (or HD 256) in HiBreakParts. `revert.sh` (or a reboot) stops the
-watcher, restores all stock binaries and sets `debug.sf.eink_render=2`.
+**Regal**, **HD 256**, **Fast** or **Extreme** in HiBreakParts. `revert.sh`
+(or a reboot) stops the watcher, restores all stock binaries and sets
+`debug.sf.eink_render=2`.
 
 Live contrast control (no restart; only affects smoothed grey modes):
 ```sh

@@ -1,6 +1,6 @@
 These patched binaries are generated locally by rebuild/make-binaries.sh from the
 stock files pulled from the device; they are not redistributed in this repo.
 
-b66386cfc7506df77a19a600cfc35339ceffb7a5d654b44f000e80f648d405c4  hwcomposer.mt6765.fs16.so
+e280bc241958cc403be8f85598565efb19380d8b08a56975a820e1b8dfd60f6a  hwcomposer.mt6765.fs16.so
 6141cfefad587e9484c9d39dbcf92aee44e69c9cb3a722585d4de3acd9483996  surfaceflinger.fs16.bin
 f546c1868d97cbe42b4cadd131fb2289be77af2c989427fbef851e6ed67d9f95  libimage_process.coldither.so

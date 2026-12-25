@@ -29,10 +29,11 @@ if [ -f /data/local/tmp/hwc_fs16_gamma_watch.pid ]; then
 fi
 setsid sh "$STORE/gamma-watch.sh" >/dev/null 2>&1 </dev/null &
 sleep 2
-# Respect the persisted speed mode if HiBreakParts already selected a grey mode
-# (Regal 180 / HD sleep 177 / CLEAN 176 / HD 256 2147483825); otherwise default Regal.
+# Respect the persisted speed mode if HiBreakParts already selected a mode
+# (Fast 178 / Extreme 179 / Regal 180 / Hyper 183 / A2 16 / HD sleep 177 /
+# CLEAN 176 / HD 256 2147483825); otherwise default Regal.
 case "$(getprop vendor.xrz.global_refresh_mode)" in
-    180|177|176|2147483825) ;;
+    178|179|180|183|16|177|176|2147483825) ;;
     *) setprop vendor.xrz.global_refresh_mode 180 ;;
 esac
 sleep 1

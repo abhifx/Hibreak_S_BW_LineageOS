@@ -31,12 +31,17 @@ boot). The built-in root `hbdebug` service (`/system_ext/bin/hbdebug.sh`, label
    `init.hibreak.eink.rc` otherwise overwrites (`image_smoothing_suppoort=1`,
    `eink_render=3`, `enhance=100`, `fs_gamma_x100=100`, `gamma16_x100=100`,
    `kernel_dither=1`, output window `0/1000`), writes panel `anti_alias 1 1`,
-   starts `gamma-watch.sh`, and sets the composer to Regal (`180`).
+   starts `gamma-watch.sh`, preserves the saved speed mode (Fast 178 /
+   Extreme 179 / Regal 180 / Hyper 183 / A2 16 / HD sleep 177 / CLEAN 176 /
+   HD 256 2147483825, defaulting to Regal 180), then forces one full GC16
+   clean frame (`force_global_refresh_mode=4` + SF repaint transaction 1004).
 5. `hbdebug.sh` keeps the service alive with an idle loop so the watcher stays
    in its cgroup for the whole uptime.
 
-The advanced speed setting `hibreak_eink_speed_mode=regal` is stored in the
-normal Settings database by `install.sh` and survives reboots.
+The advanced speed setting `hibreak_eink_speed_mode` is stored in the normal
+Settings database by `install.sh` (default `regal`) and survives reboots. The
+HWC gate accepts `b1..b4` plus `mode 4`, so Regal, HD 256, Fast and Extreme all
+use the serpentine FS16 pass with `dither=0`; Hyper/A2 remain outside the gate.
 
 ## Install / uninstall
 
@@ -56,7 +61,7 @@ adb shell 'getprop debug.sf.eink_render; getprop debug.sf.eink.gamma16_x100; get
 Expected hashes:
 
 - `surfaceflinger.fs16.bin` — `6141cfefad587e9484c9d39dbcf92aee44e69c9cb3a722585d4de3acd9483996`
-- `hwcomposer.mt6765.fs16.so` — `b66386cfc7506df77a19a600cfc35339ceffb7a5d654b44f000e80f648d405c4`
+- `hwcomposer.mt6765.fs16.so` — `e280bc241958cc403be8f85598565efb19380d8b08a56975a820e1b8dfd60f6a`
 - `libimage_process.coldither.so` — `f546c1868d97cbe42b4cadd131fb2289be77af2c989427fbef851e6ed67d9f95`
 - patched `hbdebug.sh` — `7dd2e63b2dd2a78feeb09a104deeedde61a0124e334f1c9f395f5014cba1601d`
 
