@@ -29,7 +29,12 @@ if [ -f /data/local/tmp/hwc_fs16_gamma_watch.pid ]; then
 fi
 setsid sh "$STORE/gamma-watch.sh" >/dev/null 2>&1 </dev/null &
 sleep 2
-setprop vendor.xrz.global_refresh_mode 180
+# Respect the persisted speed mode if HiBreakParts already selected a grey mode
+# (Regal 180 / HD sleep 177 / CLEAN 176 / HD 256 2147483825); otherwise default Regal.
+case "$(getprop vendor.xrz.global_refresh_mode)" in
+    180|177|176|2147483825) ;;
+    *) setprop vendor.xrz.global_refresh_mode 180 ;;
+esac
 sleep 1
 # Trigger one full GC16 clean frame (force mode 4 + SF repaint transaction 1004)
 # so the boot image matches the saved snapshot and boot ghosting is cleared.
