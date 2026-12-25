@@ -93,7 +93,9 @@ ANDROID_SERIAL=B531D1W2GFSA006000183 ./install.sh        # or --reboot
 ```
 
 `install.sh` uses the userdebug overlayfs (scratch partition) to patch the
-root `hbdebug` service at `/system_ext/bin/hbdebug.sh`; at boot it mounts the
+root `hbdebug` service at `/system_ext/bin/hbdebug.sh` (keeping only the
+`/system_ext` overlay; empty `/system` overlays break loading `/system/build.prop`
+and cause HWC to freeze on the boot logo); at boot it mounts the
 three tmpfs bind mounts before SurfaceFlinger/HWC start, and a background
 watcher in the `su` domain applies the runtime props and starts the gamma
 watcher after `sys.boot_completed`. The speed setting is persisted as Regal.

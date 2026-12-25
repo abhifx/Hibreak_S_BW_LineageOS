@@ -25,6 +25,13 @@ adb ${ad} shell 'cp /data/local/hwc_fs16/hbdebug.sh.patched /system_ext/bin/hbde
 adb ${ad} shell 'sha256sum /system_ext/bin/hbdebug.sh | grep -q 7dd2e63b2dd2a78feeb09a104deeedde61a0124e334f1c9f395f5014cba1601d' || {
   echo "unexpected hbdebug.sh after copy" >&2; exit 1; }
 
+# Keep overlayfs ONLY for /system_ext. Empty overlays for /system (and
+# /vendor,/product) make init's overlay_remounter domain fail to read the
+# unlabeled /system/build.prop, so device props such as
+# debug.sf.force_client_composition=1 are not loaded and HWC freezes at the
+# boot logo. Move those unused upperdirs away before rebooting.
+adb ${ad} shell 'for p in system vendor product; do if [ -d /mnt/scratch/overlay/$p ]; then mv /mnt/scratch/overlay/$p /mnt/scratch/overlay/$p.disabled; fi; done'
+
 # Persist the advanced speed mode (Regal) and enable the runtime now as well.
 adb ${ad} shell 'settings put system hibreak_eink_speed_mode regal; settings get system hibreak_eink_speed_mode'
 adb ${ad} shell 'sh /data/local/hwc_fs16/boot-apply.sh'

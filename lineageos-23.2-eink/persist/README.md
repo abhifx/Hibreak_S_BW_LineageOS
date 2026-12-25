@@ -17,7 +17,12 @@ boot). The built-in root `hbdebug` service (`/system_ext/bin/hbdebug.sh`, label
 
 1. `install.sh` pushes the payloads/scripts to `/data/local/hwc_fs16/`.
 2. It installs `hbdebug.sh.patched` over `/system_ext/bin/hbdebug.sh` in the
-   overlayfs upperdir (persists across reboot).
+   overlayfs upperdir (persists across reboot). Important: only the
+   `/system_ext` overlay is kept. Empty overlays for `/system`, `/vendor` and
+   `/product` (created by `adb remount`) are moved to `*.disabled`, because an
+   overlay on `/system` makes init's `overlay_remounter` domain fail to read
+   `/system/build.prop` (unlabeled), dropping device props such as
+   `debug.sf.force_client_composition=1` and freezing HWC on the boot logo.
 3. At boot the patched `hbdebug.sh` waits for `/data` to be available, runs
    `boot-apply.sh` synchronously (creates tmpfs dirs, copies the three patched
    files, sets their SELinux labels, bind-mounts them before the composer and
