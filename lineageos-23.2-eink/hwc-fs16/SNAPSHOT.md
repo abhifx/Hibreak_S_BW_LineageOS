@@ -25,7 +25,7 @@ persistent).
 ## Exact hashes in this snapshot
 
 - `hwcomposer.mt6765.fs16.so` (gate accepts `0xb1..0xb4` + `0x4`):
-  `e280bc241958cc403be8f85598565efb19380d8b08a56975a820e1b8dfd60f6a`
+  `70a584f339a726b291c20024331b9efbf01473ba8ee4b04156bcf1dbab1174ef`
 - `surfaceflinger.fs16.bin`:
   `6141cfefad587e9484c9d39dbcf92aee44e69c9cb3a722585d4de3acd9483996`
 - `libimage_process.coldither.so`:
@@ -37,7 +37,8 @@ persistent).
 
 - Default speed mode: `regal` (`vendor.xrz.global_refresh_mode=180`); the same
   pipeline now also applies in Fast (`178`/`0xB2`) and Extreme (`179`/`0xB3`),
-  with HWC `dither=0` (kernel `dither=0(def=3)`) and smoothing active.
+  with HWC kernel-dither type `5` (`dither=5(def=5)`, no kernel dither) and
+  smoothing active.
 - `vendor.xrz.hwc.image_smoothing_suppoort=1`
 - `debug.sf.eink_render=3`
 - `debug.sf.eink_enhance=100`
@@ -56,10 +57,11 @@ persistent).
 - Last verified HWC ramp dump at this configuration had 24 solid `0` columns
   at the left and 21 solid `255` columns at the right, and the 16-level bars
   mapped exactly.
-- Verified mode logs after the gate extension: Regal/HD `0xb1`/`0xb4`
-  `dither=0(def=0)`, Fast `0xb2` and Extreme `0xb3` `dither=0(def=3)` (HWC
-  normal commit `dither=0`), all with `processImage: smoothing spend`; Hyper
-  `0x11` and A2 `0x10` stay outside the gate without smoothing.
+- Verified mode logs after the fix: Regal/HD `0xb1`, Fast `0xb2`, Extreme
+  `0xb3`, GC16 `mode=4` all commit HWC `dither=5`, kernel
+  `dither=5(def=5)`, pixel thread `dither_type=0x5` / `unkown dither type,
+  no dither`, with `processImage: smoothing spend`; Hyper `0x11` and A2 `0x10`
+  stay outside the gate (kernel Atkinson `dither=3`, no smoothing).
 
 Original stock paths are restored by reboot or `revert.sh`; the originals are
 also kept in the repo (`build/eink/hwcomposer.mt6765.so`, `/tmp/opencode/sf-device.bin`,

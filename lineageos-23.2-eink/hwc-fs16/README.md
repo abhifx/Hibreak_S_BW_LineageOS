@@ -161,7 +161,8 @@ The source and raw code are kept beside the binary as
 - Performance on the device: HWC logs `processImage: smoothing spend: 35–51 ms`
   for the 1440×720 frame (stock row-major FS was 11–14 ms). That fits the 8 fps
   Regal/HD grey waveform budget; Fast/Extreme also enter this gate after the
-  2026-12-25 extension and use the same FS16 image with `dither=0`.
+  2026-12-25 extension and use the same FS16 image with kernel dither type 5
+  (no kernel dither).
 
 ### Mode-aware tone (`gamma-watch.sh`)
 
@@ -182,7 +183,7 @@ adb shell setprop debug.sf.eink.fs_gamma_x100 140
 ```
 The watcher applies it on its next 10 ms poll; SF reads it on the next frame.
 
-## Patch (`hwcomposer.mt6765.fs16.so`, sha256 `e280bc241958cc403be8f85598565efb19380d8b08a56975a820e1b8dfd60f6a`)
+## Patch (`hwcomposer.mt6765.fs16.so`, sha256 `70a584f339a726b291c20024331b9efbf01473ba8ee4b04156bcf1dbab1174ef`)
 
 All changes are in `/vendor/lib64/hw/hwcomposer.mt6765.so` (file offsets =
 vaddrs; `.text` is mapped 1:1):
@@ -204,21 +205,31 @@ vaddrs; `.text` is mapped 1:1):
    nop                       ; flags stay Z=1 for accepted modes
    b.ne 0xee604              ; not a smoothed mode
    ```
-   The existing `image_smoothing_suppoort == 1 && !scrolling` checks and the
-   `dither=0; CommitInfo+0x8a=1` action are unchanged. The previous gate only
-   matched `{b1, b4, 4}`, so Fast (`b2`) and Extreme (`b3`) never entered
-   `imageSmoothing` and the kernel used its Atkinson-style default
-   `dither=3(def=3)`, which crushed the grey ramp. With the extended gate,
-   HWC commits their smoothed frame with `dither=0`; the kernel log shows
-   `dither=0(def=3)` (requested value 0, built-in fast-waveform default 3).
+   The existing `image_smoothing_suppoort == 1 && !scrolling` checks are
+   unchanged. The previous gate only matched `{b1, b4, 4}`, so Fast (`b2`) and
+   Extreme (`b3`) never entered `imageSmoothing` and the kernel used its
+   Atkinson 1-bit default `dither=3`, which crushed the grey ramp. Extending
+   the gate alone was not enough: HWC's original action writes `dither=0`, and
+   the kernel's `get_default_dither_type()` treats requested `0` as "use the
+   per-mode default" — for Fast (`map=0x2`) and Extreme (`map=0x11`) that
+   default is still `3` (1-bit Atkinson Y1), so the kernel re-dithered and
+   crushed the FS16 frame (`dither=0(def=3)`).
+   The action at `0xee5f8` is therefore changed to write dither type `5`
+   (the kernel's documented "no dither") and a nonzero smoothing flag:
+   ```asm
+   mov  w8, #5
+   str  w8, [x20, #0x3c]     ; CommitInfo.dither = 5 (no kernel dither)
+   strb w8, [x20, #0x8a]     ; smoothing flag (nonzero)
+   ```
+   The consumer only tests the flag with `cbz`, so `5` is equivalent to `1`
+   there. Kernel logs now show `dither=5(def=5)` and the pixel thread logs
+   `do_effect_process ... dither=5` followed by `unkown dither type, no
+   dither`; our HWC FS16 output (multiples of 17, i.e. levels 0..15) reaches
+   the panel untouched instead of being re-quantised to 1-bit Atkinson.
    `mode=4` is the one-shot GC16 force refresh used by HiBreakParts "Refresh
-   now" / "Clear Ghosting" / the e-ink refresh tile. Before this, the refresh
-   frame bypassed `imageSmoothing` and (with `debug.sf.eink_render=2`) was
-   sent as un-dithered continuous grey, so the clean refresh flashed a banded
-   non-final image instead of the FS16 image. The gate now runs the same FS16
-   pass on the GC16 refresh frame; the commit stays `mode=4, dither=0`, so the
-   kernel still does the full-screen clean waveform and displays the final
-   16-level dithered image.
+   now" / "Clear Ghosting" / the e-ink refresh tile; the same FS16 pass runs
+   on it with `dither=5`, and the kernel still does the full-screen clean
+   waveform and displays the final 16-level dithered image.
 
 ## Result on the device
 
@@ -226,26 +237,24 @@ With `vendor.xrz.hwc.image_smoothing_suppoort=1`, `debug.sf.eink_render=3`,
 `debug.sf.eink_enhance=100`, `debug.sf.eink_kernel_dither=1` (stock, kernel
 `global_dither=0`):
 
-- Regal commit: `normal commit: mode=b4` (or `b1` for the HD/Regal-mapped
-  path), `dither=0`; kernel `mode=0xb4(map=0xb4)` / `mode=0xb1(map=0x84)`,
-  `dither=0(def=0)`.
-- HD 256 commit: `normal commit: mode=b1, dither=0`; kernel
-  `mode=0xb1(map=0x84), dither=0(def=0)`.
-- Fast (178): `normal commit: mode=b2, dither=0`; kernel
-  `mode=0xb2(map=0x2), dither=0(def=3)`. Before the gate extension this was
-  `normal commit: mode=b2, dither=3` / kernel `dither=3(def=3)`.
-- Extreme (179): `normal commit: mode=b3, dither=0`; kernel
-  `mode=0xb3(map=0x11), dither=0(def=3)`. Before the gate extension this was
-  `normal commit: mode=b3, dither=3` / kernel `dither=3(def=3)`.
-- Manual refresh / Clear Ghosting: commit `mode=4, dither=0`, update area
+- Regal/HD 256 (mapped to `b1` GU16): `normal commit: mode=b1, dither=5`;
+  kernel `mode=0xb1(map=0x84), dither=5(def=5)`, pixel thread no dither.
+- Fast (178): `normal commit: mode=b2, dither=5`; kernel
+  `mode=0xb2(map=0x2), dither=5(def=5)`, pixel thread no dither. Before the
+  fix this was HWC `dither=0` / kernel `dither=0(def=3)` -> 1-bit Atkinson.
+- Extreme (179): `normal commit: mode=b3, dither=5`; kernel
+  `mode=0xb3(map=0x11), dither=5(def=5)`, pixel thread no dither. Before the
+  fix this was HWC `dither=0` / kernel `dither=0(def=3)` -> 1-bit Atkinson.
+- Manual refresh / Clear Ghosting: commit `mode=4, dither=5`, update area
   full screen, **with** `processImage: smoothing spend: 35–51 ms`; kernel
-  `mode=0x4(map=0x4), dither=0(def=0), area(0,0)~(1439,719)`. The refresh
+  `mode=0x4(map=0x4), dither=5(def=5), area(0,0)~(1439,719)`. The refresh
   frame therefore carries the FS16 final rendering and still runs GC16.
 - HWC logs `processImage: smoothing spend: 35–51 ms` (enable with
   `persist.vendor.debug.hwc.log=V`; default threshold `I` hides D lines).
 - No crash over repeated frames or repeated refreshes; Hyper/A2 (`0x11`/`0x10`)
-  remain outside the gate (no `smoothing spend`, unchanged stock behaviour).
-  The gate only matches `0xb1..0xb4` and `0x4`; `global_dither` stays 0.
+  remain outside the gate (no `smoothing spend`, HWC `dither=0`, kernel
+  default `dither=3` 1-bit Atkinson as before). The gate only matches
+  `0xb1..0xb4` and `0x4`; `global_dither` stays 0.
 
 ## Apply / revert
 

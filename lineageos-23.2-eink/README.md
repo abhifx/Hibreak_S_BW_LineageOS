@@ -29,12 +29,14 @@ stock files with the exact hashes below.
    (`debug.sf.eink.fs_gamma_x100=100`) and a fixed 1.5% luma toe/shoulder
    (`l<0.015 → 0`, `l>0.985 → 1`). The 16-level test bars stay exact
    `0,17,34,…,255` (no crushing); the ramp ends get solid black/white.
-2. **vendor HWC** (`hwcomposer.mt6765.fs16.so`, sha256 `e280bc24…`) — enables
+2. **vendor HWC** (`hwcomposer.mt6765.fs16.so`, sha256 `70a584f3…`) — enables
    `imageSmoothing` for HD 256 `0xB1`, Fast `0xB2`, Extreme `0xB3`,
-   Regal `0xB4` and GC16 refresh `mode 4` (`dither=0`), and NOPs the
-   mono-panel `prevDst` self-lock crash. Fast/Extreme previously bypassed the
-   gate and used the kernel's crushing `dither=3`; now they commit `dither=0`
-   (kernel log `dither=0(def=3)` — requested 0, waveform default 3).
+   Regal `0xB4` and GC16 refresh `mode 4`, writes kernel dither type 5
+   ("no dither") so the kernel does not re-dither the FS16 output, and NOPs
+   the mono-panel `prevDst` self-lock crash. Fast/Extreme previously bypassed
+   the gate; even after extending the gate, `dither=0` was interpreted as
+   the per-mode default `3` (1-bit Atkinson), so passing type 5 is required
+   for true 16-level output in every smoothed mode.
 3. **libimage_process** (`libimage_process.coldither.so`, sha256 `f546c186…`) —
    `xrz::EffectTask::colorDither` replaced with our freestanding AArch64 worker:
    column-major serpentine Floyd–Steinberg (7/3/5/1) on the 1440×720 landscape
@@ -44,10 +46,11 @@ stock files with the exact hashes below.
 4. Runtime props: `image_smoothing_suppoort=1`, `eink_render=3`,
    `eink_enhance=100`, `fs_gamma_x100=100`, `gamma16_x100=100`,
    `kernel_dither=1`, `out_lo/hi=0/1000`. Kernel commits: Regal/HD 256
-   `0xb4`/`0xb1`, Fast `0xb2`, Extreme `0xb3`, all with requested `dither=0`
-   and active `processImage: smoothing spend` (~35–51 ms); GC16 clean
-   `mode=0x4, dither=0`. Panel `anti_alias=1 1`; mode-aware `gamma-watch.sh`
-   keeps fast modes at gamma 100.
+   `0xb4`/`0xb1`, Fast `0xb2`, Extreme `0xb3`, all with HWC `dither=5`
+   (kernel type 5 = no kernel dither) and active `processImage: smoothing
+   spend` (~35–51 ms); GC16 clean `mode=0x4, dither=5`. Panel
+   `anti_alias=1 1`; mode-aware `gamma-watch.sh` keeps fast modes at
+   gamma 100.
 
 Actual HWC ramp dump at this state: 24 solid `0` columns at the left, 21 solid
 `255` columns at the right, smooth averages, exact 16 levels.
@@ -74,7 +77,7 @@ cp /path/to/outputs/libimage_process.coldither.so hwc-fs16/
 Expected hashes:
 
 ```text
-e280bc241958cc403be8f85598565efb19380d8b08a56975a820e1b8dfd60f6a  hwcomposer.mt6765.fs16.so
+70a584f339a726b291c20024331b9efbf01473ba8ee4b04156bcf1dbab1174ef  hwcomposer.mt6765.fs16.so
 6141cfefad587e9484c9d39dbcf92aee44e69c9cb3a722585d4de3acd9483996  surfaceflinger.fs16.bin
 f546c1868d97cbe42b4cadd131fb2289be77af2c989427fbef851e6ed67d9f95  libimage_process.coldither.so
 ```
@@ -111,7 +114,7 @@ reboots. `uninstall.sh` + reboot restores stock.
 Verified after reboot: the three tmpfs mounts are active before SF/HWC start,
 `/proc/<surfaceflinger>/exe` is the patched SF, hashes match this snapshot,
 gamma 100 / render 3 / smoothing 1, watcher alive, panel anti_alias 1 1, and
-the boot GC16 clean commit ends in `mode=0x4, dither=0`.
+the boot GC16 clean commit ends in `mode=0x4, dither=5`.
 
 See `hwc-fs16/README.md`, `hwc-fs16/SNAPSHOT.md` and `persist/README.md` for
 details and rollback instructions.

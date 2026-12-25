@@ -41,7 +41,8 @@ boot). The built-in root `hbdebug` service (`/system_ext/bin/hbdebug.sh`, label
 The advanced speed setting `hibreak_eink_speed_mode` is stored in the normal
 Settings database by `install.sh` (default `regal`) and survives reboots. The
 HWC gate accepts `b1..b4` plus `mode 4`, so Regal, HD 256, Fast and Extreme all
-use the serpentine FS16 pass with `dither=0`; Hyper/A2 remain outside the gate.
+use the serpentine FS16 pass and pass kernel dither type 5 ("no dither");
+Hyper/A2 remain outside the gate.
 
 ## Install / uninstall
 
@@ -61,7 +62,7 @@ adb shell 'getprop debug.sf.eink_render; getprop debug.sf.eink.gamma16_x100; get
 Expected hashes:
 
 - `surfaceflinger.fs16.bin` — `6141cfefad587e9484c9d39dbcf92aee44e69c9cb3a722585d4de3acd9483996`
-- `hwcomposer.mt6765.fs16.so` — `e280bc241958cc403be8f85598565efb19380d8b08a56975a820e1b8dfd60f6a`
+- `hwcomposer.mt6765.fs16.so` — `70a584f339a726b291c20024331b9efbf01473ba8ee4b04156bcf1dbab1174ef`
 - `libimage_process.coldither.so` — `f546c1868d97cbe42b4cadd131fb2289be77af2c989427fbef851e6ed67d9f95`
 - patched `hbdebug.sh` — `7dd2e63b2dd2a78feeb09a104deeedde61a0124e334f1c9f395f5014cba1601d`
 
