@@ -31,5 +31,10 @@ setsid sh "$STORE/gamma-watch.sh" >/dev/null 2>&1 </dev/null &
 sleep 2
 setprop vendor.xrz.global_refresh_mode 180
 sleep 1
+# Trigger one full GC16 clean frame (force mode 4 + SF repaint transaction 1004)
+# so the boot image matches the saved snapshot and boot ghosting is cleared.
+setprop vendor.xrz.force_global_refresh_mode 4
+service call SurfaceFlinger 1004 >/dev/null 2>&1
+sleep 2
 echo "mode=$(getprop vendor.xrz.global_refresh_mode) gamma=$(getprop debug.sf.eink.gamma16_x100) smooth=$(getprop vendor.xrz.hwc.image_smoothing_suppoort) render=$(getprop debug.sf.eink_render) aa=$(cat /sys/kernel/debug/eink_debug/anti_alias 2>/dev/null)"
 echo "=== boot-post done ==="
