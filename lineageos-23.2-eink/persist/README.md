@@ -1,0 +1,70 @@
+# HiBreak S grayscale patch — persistent boot deployment
+
+Runtime snapshot: `../hwc-fs16/`. Build/copy the three patched binaries into this
+directory first with `../rebuild/make-binaries.sh STOCK_DIR .`.
+
+The patch itself is three tmpfs bind mounts (HWC, libimage_process, SF) plus
+runtime properties and the gamma watcher. This directory makes it return
+automatically after every reboot on the LineageOS 23.2 userdebug device build,
+without flashing or rebuilding any partition image.
+
+## How persistence works
+
+On this userdebug build `adb remount` uses an **overlayfs** whose upperdir lives
+on the persistent 12 GB `scratch` partition (`/mnt/scratch/overlay`, mounted at
+boot). The built-in root `hbdebug` service (`/system_ext/bin/hbdebug.sh`, label
+`hbdebug_exec`, domain `hbdebug` permissive) runs at `on post-fs`.
+
+1. `install.sh` pushes the payloads/scripts to `/data/local/hwc_fs16/`.
+2. It installs `hbdebug.sh.patched` over `/system_ext/bin/hbdebug.sh` in the
+   overlayfs upperdir (persists across reboot).
+3. At boot the patched `hbdebug.sh` waits for `/data` to be available, runs
+   `boot-apply.sh` synchronously (creates tmpfs dirs, copies the three patched
+   files, sets their SELinux labels, bind-mounts them before the composer and
+   SurfaceFlinger start), and launches `boot-post.sh` in the `su` domain.
+4. After `sys.boot_completed=1`, `boot-post.sh` sets the runtime props that
+   `init.hibreak.eink.rc` otherwise overwrites (`image_smoothing_suppoort=1`,
+   `eink_render=3`, `enhance=100`, `fs_gamma_x100=100`, `gamma16_x100=100`,
+   `kernel_dither=1`, output window `0/1000`), writes panel `anti_alias 1 1`,
+   starts `gamma-watch.sh`, and sets the composer to Regal (`180`).
+5. `hbdebug.sh` keeps the service alive with an idle loop so the watcher stays
+   in its cgroup for the whole uptime.
+
+The advanced speed setting `hibreak_eink_speed_mode=regal` is stored in the
+normal Settings database by `install.sh` and survives reboots.
+
+## Install / uninstall
+
+```sh
+ANDROID_SERIAL=B531D1W2GFSA006000183 ./install.sh
+# then reboot (or ./install.sh --reboot)
+```
+
+Verify after reboot:
+
+```sh
+adb shell 'mount | grep -E "surfaceflinger|hwcomposer.mt6765|libimage_process"'
+adb shell 'sha256sum /system/bin/surfaceflinger /vendor/lib64/hw/hwcomposer.mt6765.so /vendor/lib64/libimage_process.so'
+adb shell 'getprop debug.sf.eink_render; getprop debug.sf.eink.gamma16_x100; getprop vendor.xrz.hwc.image_smoothing_suppoort'
+```
+
+Expected hashes:
+
+- `surfaceflinger.fs16.bin` — `6141cfefad587e9484c9d39dbcf92aee44e69c9cb3a722585d4de3acd9483996`
+- `hwcomposer.mt6765.fs16.so` — `b66386cfc7506df77a19a600cfc35339ceffb7a5d654b44f000e80f648d405c4`
+- `libimage_process.coldither.so` — `f546c1868d97cbe42b4cadd131fb2289be77af2c989427fbef851e6ed67d9f95`
+- patched `hbdebug.sh` — `7dd2e63b2dd2a78feeb09a104deeedde61a0124e334f1c9f395f5014cba1601d`
+
+Logs: `/data/local/hwc_fs16/boot-apply.log` and `boot-post.log`.
+
+Uninstall (restores the original `hbdebug.sh` via overlayfs, removes the store
+and runtime mounts; reboot returns to stock):
+
+```sh
+ANDROID_SERIAL=B531D1W2GFSA006000183 ./uninstall.sh
+adb reboot
+```
+
+If the device ever needs a direct rollback without adb, booting with the stock
+system (or flashing the stock `boot`/`vendor` etc.) works because the overlay
+only lives on the scratch partition (`/mnt/scratch`).
