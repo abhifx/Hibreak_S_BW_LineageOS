@@ -33,6 +33,9 @@ final class Keys {
     static final String EINK_SPEED_MODE = PREFIX + "eink_speed_mode";
     // Greys in Default (A2), per temperature band: "maxC:l0,...,l15:gamma_x100;..."
     static final String EINK_FAST_MAPS = PREFIX + "eink_fast_maps";
+    // Automatic full-clean cadence (vendor.xrz.clean_frequency): number of dirty updates between
+    // full cleans; 0 disables automatic cleans. Exposed from the floating panel.
+    static final String EINK_CLEAN_FREQUENCY = PREFIX + "clean_frequency";
     // Before the profiles (Defaults version 10 migrates them):
     static final String LEGACY_EINK_MODE = PREFIX + "eink_mode";
     static final String LEGACY_EINK_APP_MODES = PREFIX + "eink_app_modes";

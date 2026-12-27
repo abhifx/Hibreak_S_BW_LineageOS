@@ -38,6 +38,8 @@ import java.util.concurrent.atomic.AtomicInteger;
 public class SleepScreenFragment extends PreferenceFragmentCompat {
     private static final String TAG = "HiBreakSleepSettings";
     private static final int REQ_PICK_PHOTOS = 1001;
+    /** Set by the floating panel's "Add images" action to open the picker right away. */
+    static final String EXTRA_PICK_PHOTOS = "pick_sleep_photos";
 
     private final Handler mHandler = new Handler(Looper.getMainLooper());
     private SystemSettingsStore mStore;
@@ -135,6 +137,13 @@ public class SleepScreenFragment extends PreferenceFragmentCompat {
         requireActivity().setTitle(R.string.sleep_title);
         if (mCity != null && !mSearching) updateCitySummary();
         updatePhotoSummary();
+        // Opened from the floating panel's "Add images": launch the picker once and clear
+        // the trigger from the activity intent so returning from the picker does not repeat it.
+        if (requireActivity().getIntent() != null
+                && requireActivity().getIntent().getBooleanExtra(EXTRA_PICK_PHOTOS, false)) {
+            requireActivity().getIntent().removeExtra(EXTRA_PICK_PHOTOS);
+            launchPhotoPicker();
+        }
     }
 
     @Override

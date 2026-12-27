@@ -14,6 +14,8 @@ import android.content.IntentFilter;
 import android.content.pm.PackageManager;
 import android.content.res.ColorStateList;
 import android.database.ContentObserver;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
 import android.graphics.Color;
 import android.graphics.PixelFormat;
 import android.graphics.Rect;
@@ -22,6 +24,7 @@ import android.graphics.drawable.ClipDrawable;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.LayerDrawable;
+import android.media.AudioManager;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.PowerManager;
@@ -37,12 +40,16 @@ import android.view.View;
 import android.view.ViewConfiguration;
 import android.view.ViewGroup;
 import android.view.WindowManager;
+import android.widget.FrameLayout;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.SeekBar;
 import android.widget.Switch;
 import android.widget.TextView;
+import android.widget.Toast;
 
+import java.io.File;
 import java.util.LinkedHashMap;
 import java.util.Map;
 
@@ -59,6 +66,9 @@ final class FloatingEinkService {
     private static final int MUTED = 0xFF4A4A4A;
     private static final int SUBTLE_FILL = 0xFFEBEBEB;
     private static final long LIGHT_WRITE_MS = 60;
+    private static final String PANEL_DEFAULT = "__default__";
+    private static final long PREVIEW_MS = 4000;
+    private static final int[] CLEAN_CYCLE_OPTIONS = {0, 1, 3, 5, 10, 15, 20, 30, 50, 100};
 
     private static FloatingEinkService sInstance;
 
@@ -66,6 +76,7 @@ final class FloatingEinkService {
     private final ContentResolver mResolver;
     private final Handler mHandler = new Handler(Looper.getMainLooper());
     private final WindowManager mWm;
+    private final AudioManager mAudioManager;
 
     private View mBubble;
     private WindowManager.LayoutParams mBubbleParams;
@@ -73,13 +84,6 @@ final class FloatingEinkService {
 
     private View mPanel;
     private TextView mPanelSubtitle;
-    private TextView mResetAutoBtn;
-    private LinearLayout mFastPill;
-    private TextView mFastTitle;
-    private TextView mFastSub;
-    private LinearLayout mReadingPill;
-    private TextView mReadingTitle;
-    private TextView mReadingSub;
     private TextView mInvertBtn;
     private TextView mAutoBtn;
     private TextView mPowerBtn;
@@ -88,7 +92,18 @@ final class FloatingEinkService {
     private TextView mColdValue;
     private TextView mWarmValue;
     private Switch mBubbleSwitch;
+    private TextView mUseDefaultBtn;
+    private TextView mSpeedHint;
+    private SeekBar mVolumeBar;
+    private TextView mVolumeValue;
+    private TextView mSleepStatus;
+    private TextView mSleepBtn;
+    private TextView mCleanFreqBtn;
     private final Map<String, TextView> mSpeedPills = new LinkedHashMap<>();
+
+    private View mSleepPreview;
+    private Bitmap mSleepPreviewBitmap;
+    private final Runnable mPreviewEnd = this::hideSleepPreview;
 
     private String mTopPackage;
     private boolean mDraggingLight;
@@ -98,10 +113,19 @@ final class FloatingEinkService {
     private final Runnable mFlushLights = this::flushLights;
     private final Runnable mRefreshUi = this::refreshUi;
 
+    private final BroadcastReceiver mVolumeReceiver = new BroadcastReceiver() {
+        @Override
+        public void onReceive(Context context, Intent intent) {
+            int stream = intent.getIntExtra(AudioManager.EXTRA_VOLUME_STREAM_TYPE, -1);
+            if (stream == AudioManager.STREAM_MUSIC) updateVolumeUi();
+        }
+    };
+
     private FloatingEinkService(Context context) {
         mContext = context.getApplicationContext();
         mResolver = mContext.getContentResolver();
         mWm = mContext.getSystemService(WindowManager.class);
+        mAudioManager = mContext.getSystemService(AudioManager.class);
     }
 
     static synchronized void start(Context context) {
@@ -147,9 +171,14 @@ final class FloatingEinkService {
                 Keys.EINK_PROFILE,
                 Keys.EINK_APP_PROFILES,
                 Keys.EINK_SPEED_MODE,
+                Keys.EINK_APP_SPEED_MODES,
+                Keys.EINK_CLEAN_FREQUENCY,
                 Keys.FRONTLIGHT_ENABLED,
                 Keys.FRONTLIGHT_COLD,
                 Keys.FRONTLIGHT_WARM,
+                Keys.SLEEP_PHOTO_ENABLED,
+                Keys.SLEEP_PHOTO_LIST,
+                Keys.SLEEP_PHOTO_VER,
                 Settings.System.SCREEN_BRIGHTNESS_MODE
         }) {
             mResolver.registerContentObserver(Settings.System.getUriFor(key), false, stateObserver);
@@ -164,6 +193,7 @@ final class FloatingEinkService {
                 String action = intent.getAction();
                 if (Intent.ACTION_SCREEN_OFF.equals(action)) {
                     hidePanel();
+                    hideSleepPreview();
                     removeBubble();
                 } else {
                     updateTopPackage();
@@ -171,6 +201,10 @@ final class FloatingEinkService {
                 }
             }
         }, filter, null, mHandler, Context.RECEIVER_NOT_EXPORTED);
+
+        mContext.registerReceiver(mVolumeReceiver,
+                new IntentFilter(AudioManager.VOLUME_CHANGED_ACTION),
+                null, mHandler, Context.RECEIVER_NOT_EXPORTED);
 
         try {
             ActivityTaskManager.getService().registerTaskStackListener(new TaskStackListener() {
@@ -310,10 +344,30 @@ final class FloatingEinkService {
 
     private void updateBubbleState() {
         if (mBubbleBadge == null) return;
+        if (isTargetApp(mTopPackage)) {
+            String appSpeed = Eink.getAppSpeedModes(mResolver).get(mTopPackage);
+            String badge = Eink.speedModeShortBadge(appSpeed);
+            if (badge != null) {
+                mBubbleBadge.setText(badge);
+                return;
+            }
+            Integer own = Eink.getAppProfiles(mResolver).get(mTopPackage);
+            if (own != null) {
+                mBubbleBadge.setText(own == Eink.PROFILE_READING ? "READ"
+                        : own == Eink.APP_INVERTED ? "INV" : "EXT");
+                return;
+            }
+        }
+        String globalBadge = Eink.speedModeShortBadge(
+                Settings.System.getString(mResolver, Keys.EINK_SPEED_MODE));
+        if (globalBadge != null) {
+            mBubbleBadge.setText(globalBadge);
+            return;
+        }
         int eff = Eink.profileFor(Eink.getAppProfiles(mResolver), mTopPackage,
                 Eink.getProfile(mResolver));
         mBubbleBadge.setText(eff == Eink.PROFILE_READING ? "READ"
-                : eff == Eink.APP_INVERTED ? "INV" : "FAST");
+                : eff == Eink.APP_INVERTED ? "INV" : "EXT");
     }
 
     private final class BubbleTouchListener implements View.OnTouchListener {
@@ -400,7 +454,7 @@ final class FloatingEinkService {
 
         Rect bounds = currentBounds();
         int width = Math.min(dp(344), Math.max(dp(280), bounds.width() - dp(24)));
-        int maxH = Math.max(dp(240), bounds.height() - dp(48));
+        int maxH = Math.max(dp(240), bounds.height() - dp(64 + 16 + 72));
 
         LinearLayout card = new LinearLayout(mContext) {
             @Override
@@ -417,13 +471,8 @@ final class FloatingEinkService {
         card.setPadding(dp(16), dp(14), dp(16), dp(14));
         card.setBackground(box(PAPER, INK, dp(2), dp(16)));
         card.setFocusableInTouchMode(true);
-        card.setOnTouchListener((v, event) -> {
-            if (event.getActionMasked() == MotionEvent.ACTION_OUTSIDE) {
-                hidePanel();
-                return true;
-            }
-            return false;
-        });
+        card.setClickable(true);
+        card.setOnClickListener(v -> { });
 
         // Header
         LinearLayout header = new LinearLayout(mContext);
@@ -478,46 +527,42 @@ final class FloatingEinkService {
         card.addView(scroll, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
-        // Section 1: Display Mode
+        // Section 1: per-app refresh mode grid (7 modes + Use default)
         LinearLayout modeHeader = new LinearLayout(mContext);
         modeHeader.setOrientation(LinearLayout.HORIZONTAL);
         modeHeader.setGravity(Gravity.CENTER_VERTICAL);
-        TextView modeHeading = label("DISPLAY MODE", 11, MUTED, true);
+        TextView modeHeading = label("REFRESH MODE (THIS APP)", 11, MUTED, true);
         modeHeading.setLetterSpacing(0.08f);
         modeHeader.addView(modeHeading, new LinearLayout.LayoutParams(
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-
-        mResetAutoBtn = label("Reset to Auto", 11, INK, true);
-        mResetAutoBtn.setPadding(dp(8), dp(4), dp(8), dp(4));
-        mResetAutoBtn.setBackground(box(PAPER, INK, Math.max(1, dp(1)), dp(10)));
-        mResetAutoBtn.setOnClickListener(v -> resetAppProfile());
-        modeHeader.addView(mResetAutoBtn);
         body.addView(modeHeader);
 
-        LinearLayout row1 = new LinearLayout(mContext);
-        row1.setOrientation(LinearLayout.HORIZONTAL);
-        row1.setPadding(0, dp(8), 0, dp(8));
+        LinearLayout speedRow1 = new LinearLayout(mContext);
+        speedRow1.setOrientation(LinearLayout.HORIZONTAL);
+        speedRow1.setPadding(0, dp(4), 0, 0);
+        addSpeedPill(speedRow1, "A2", Eink.SPEED_A2);
+        addSpeedPill(speedRow1, "Hyper", Eink.SPEED_HYPER);
+        addSpeedPill(speedRow1, "Extreme", Eink.SPEED_EXTREME);
+        addSpeedPill(speedRow1, "Fast", Eink.SPEED_FAST);
+        body.addView(speedRow1);
 
-        mFastTitle = label("Fast", 15, INK, true);
-        mFastSub = label("Everyday · Smooth", 11, MUTED, false);
-        mFastPill = modeCard(mFastTitle, mFastSub, () -> applyProfileChoice(Eink.PROFILE_DEFAULT));
-        LinearLayout.LayoutParams p1 = new LinearLayout.LayoutParams(0, dp(56), 1f);
-        p1.setMarginEnd(dp(4));
-        row1.addView(mFastPill, p1);
+        LinearLayout speedRow2 = new LinearLayout(mContext);
+        speedRow2.setOrientation(LinearLayout.HORIZONTAL);
+        addSpeedPill(speedRow2, "HD 256", Eink.SPEED_HD256);
+        addSpeedPill(speedRow2, "Regal", Eink.SPEED_REGAL);
+        addSpeedPill(speedRow2, "Reading", Eink.SPEED_READING);
+        addSpeedPill(speedRow2, "Use default", PANEL_DEFAULT);
+        body.addView(speedRow2);
 
-        mReadingTitle = label("Reading", 15, INK, true);
-        mReadingSub = label("Crisp · Clean text", 11, MUTED, false);
-        mReadingPill = modeCard(mReadingTitle, mReadingSub,
-                () -> applyProfileChoice(Eink.PROFILE_READING));
-        LinearLayout.LayoutParams p2 = new LinearLayout.LayoutParams(0, dp(56), 1f);
-        p2.setMarginStart(dp(4));
-        row1.addView(mReadingPill, p2);
-        body.addView(row1);
+        mSpeedHint = label("", 11, MUTED, false);
+        mSpeedHint.setPadding(dp(2), dp(4), dp(2), dp(6));
+        body.addView(mSpeedHint);
 
         LinearLayout row2 = new LinearLayout(mContext);
         row2.setOrientation(LinearLayout.HORIZONTAL);
+        row2.setPadding(0, 0, 0, dp(4));
         mInvertBtn = pillButton("Invert Dark App", 13, false, this::toggleInvertApp);
-        LinearLayout.LayoutParams p3 = new LinearLayout.LayoutParams(0, dp(42), 1f);
+        LinearLayout.LayoutParams p3 = new LinearLayout.LayoutParams(0, dp(40), 1f);
         p3.setMarginEnd(dp(4));
         row2.addView(mInvertBtn, p3);
 
@@ -525,40 +570,37 @@ final class FloatingEinkService {
             hidePanel();
             mHandler.postDelayed(Eink::fullRefresh, 150);
         });
-        LinearLayout.LayoutParams p4 = new LinearLayout.LayoutParams(0, dp(42), 1f);
+        LinearLayout.LayoutParams p4 = new LinearLayout.LayoutParams(0, dp(40), 1f);
         p4.setMarginStart(dp(4));
         row2.addView(clearBtn, p4);
         body.addView(row2);
 
-        // Section 1b: all composer speed modes. Auto follows the per-app profiles; any other
-        // pick overrides them until Auto is selected again.
-        LinearLayout speedHeader = new LinearLayout(mContext);
-        speedHeader.setOrientation(LinearLayout.HORIZONTAL);
-        speedHeader.setGravity(Gravity.CENTER_VERTICAL);
-        speedHeader.setPadding(0, dp(10), 0, 0);
-        TextView speedHeading = label("SPEED MODE", 11, MUTED, true);
-        speedHeading.setLetterSpacing(0.08f);
-        speedHeader.addView(speedHeading, new LinearLayout.LayoutParams(
+        LinearLayout cleanRow = new LinearLayout(mContext);
+        cleanRow.setOrientation(LinearLayout.HORIZONTAL);
+        cleanRow.setGravity(Gravity.CENTER_VERTICAL);
+        cleanRow.setPadding(0, dp(4), 0, dp(2));
+        cleanRow.addView(label("Full refresh every", 12, INK, false),
+                new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        mCleanFreqBtn = pillButton("10 updates", 11, false, this::cycleCleanFrequency);
+        cleanRow.addView(mCleanFreqBtn, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, dp(32)));
+        body.addView(cleanRow);
+
+        body.addView(divider(dp(10), dp(8)));
+
+        // Section 1b: Media volume
+        LinearLayout volHeader = new LinearLayout(mContext);
+        volHeader.setOrientation(LinearLayout.HORIZONTAL);
+        volHeader.setGravity(Gravity.CENTER_VERTICAL);
+        TextView volHeading = label("MEDIA VOLUME", 11, MUTED, true);
+        volHeading.setLetterSpacing(0.08f);
+        volHeader.addView(volHeading, new LinearLayout.LayoutParams(
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        speedHeader.addView(label("advanced", 11, MUTED, false));
-        body.addView(speedHeader);
+        body.addView(volHeader);
+        mVolumeValue = label("", 12, INK, true);
+        mVolumeBar = buildVolumeRow(body, mVolumeValue);
 
-        LinearLayout speedRow1 = new LinearLayout(mContext);
-        speedRow1.setOrientation(LinearLayout.HORIZONTAL);
-        addSpeedPill(speedRow1, "Auto", Eink.SPEED_AUTO);
-        addSpeedPill(speedRow1, "A2", Eink.SPEED_A2);
-        addSpeedPill(speedRow1, "Hyper", Eink.SPEED_HYPER);
-        addSpeedPill(speedRow1, "Extreme", Eink.SPEED_EXTREME);
-        body.addView(speedRow1);
-
-        LinearLayout speedRow2 = new LinearLayout(mContext);
-        speedRow2.setOrientation(LinearLayout.HORIZONTAL);
-        addSpeedPill(speedRow2, "Fast", Eink.SPEED_FAST);
-        addSpeedPill(speedRow2, "HD 256", Eink.SPEED_HD256);
-        addSpeedPill(speedRow2, "Regal", Eink.SPEED_REGAL);
-        body.addView(speedRow2);
-
-        body.addView(divider(dp(12), dp(10)));
+        body.addView(divider(dp(8), dp(8)));
 
         // Section 2: Front Light (Cold + Warm + Auto + Light)
         LinearLayout lightHeader = new LinearLayout(mContext);
@@ -586,7 +628,41 @@ final class FloatingEinkService {
         mWarmValue = label("", 12, INK, true);
         mWarmBar = buildSliderRow(body, "Warm", mWarmValue, false);
 
-        body.addView(divider(dp(10), dp(10)));
+        body.addView(divider(dp(10), dp(8)));
+
+        // Section 2b: Sleep screen quick controls
+        LinearLayout sleepHeader = new LinearLayout(mContext);
+        sleepHeader.setOrientation(LinearLayout.HORIZONTAL);
+        sleepHeader.setGravity(Gravity.CENTER_VERTICAL);
+        TextView sleepHeading = label("SLEEP SCREEN", 11, MUTED, true);
+        sleepHeading.setLetterSpacing(0.08f);
+        sleepHeader.addView(sleepHeading, new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        mSleepStatus = label("", 11, MUTED, false);
+        sleepHeader.addView(mSleepStatus);
+        body.addView(sleepHeader);
+
+        LinearLayout sleepRow = new LinearLayout(mContext);
+        sleepRow.setOrientation(LinearLayout.HORIZONTAL);
+        sleepRow.setPadding(0, dp(6), 0, dp(2));
+        mSleepBtn = pillButton("Sleep screen: OFF", 10, false, this::toggleSleepScreen);
+        mSleepBtn.setPadding(dp(4), dp(4), dp(4), dp(4));
+        LinearLayout.LayoutParams slp1 = new LinearLayout.LayoutParams(0, dp(44), 1f);
+        slp1.setMargins(dp(2), 0, dp(2), 0);
+        sleepRow.addView(mSleepBtn, slp1);
+        TextView addImagesBtn = pillButton("Add images", 10, false, this::addSleepImages);
+        addImagesBtn.setPadding(dp(4), dp(4), dp(4), dp(4));
+        LinearLayout.LayoutParams slp2 = new LinearLayout.LayoutParams(0, dp(44), 1f);
+        slp2.setMargins(dp(2), 0, dp(2), 0);
+        sleepRow.addView(addImagesBtn, slp2);
+        TextView previewBtn = pillButton("Preview sleep", 10, false, this::previewSleep);
+        previewBtn.setPadding(dp(4), dp(4), dp(4), dp(4));
+        LinearLayout.LayoutParams slp3 = new LinearLayout.LayoutParams(0, dp(44), 1f);
+        slp3.setMargins(dp(2), 0, dp(2), 0);
+        sleepRow.addView(previewBtn, slp3);
+        body.addView(sleepRow);
+
+        body.addView(divider(dp(8), dp(8)));
 
         // Section 3: Quick Settings Navigation
         LinearLayout quickRow = new LinearLayout(mContext);
@@ -629,21 +705,36 @@ final class FloatingEinkService {
         bubbleRow.addView(mBubbleSwitch);
         body.addView(bubbleRow);
 
+        // Full-screen transparent root catches outside taps and prevents them from
+        // falling through to the app underneath; the panel card stays top-centred.
+        FrameLayout root = new FrameLayout(mContext);
+        root.setBackgroundColor(Color.TRANSPARENT);
+        root.setClickable(true);
+        root.setOnClickListener(v -> hidePanel());
+        FrameLayout.LayoutParams cardLp = new FrameLayout.LayoutParams(
+                width, ViewGroup.LayoutParams.WRAP_CONTENT,
+                Gravity.CENTER_HORIZONTAL | Gravity.TOP);
+        cardLp.topMargin = dp(64);
+        root.addView(card, cardLp);
+
         WindowManager.LayoutParams lp = new WindowManager.LayoutParams(
-                width, WindowManager.LayoutParams.WRAP_CONTENT,
+                WindowManager.LayoutParams.MATCH_PARENT,
+                WindowManager.LayoutParams.MATCH_PARENT,
                 WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
-                WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
-                        | WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH
-                        | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
+                        | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
                 PixelFormat.TRANSLUCENT);
-        lp.gravity = Gravity.CENTER_HORIZONTAL | Gravity.TOP;
-        lp.y = dp(64);
+        lp.gravity = Gravity.TOP | Gravity.LEFT;
         lp.windowAnimations = 0;
+        try {
+            lp.setFitInsetsTypes(0);
+        } catch (Throwable ignored) {
+        }
         lp.setTitle("HiBreakEinkPanel");
 
         try {
-            mWm.addView(card, lp);
-            mPanel = card;
+            mWm.addView(root, lp);
+            mPanel = root;
             card.requestFocus();
             updatePanelState();
         } catch (RuntimeException e) {
@@ -660,9 +751,6 @@ final class FloatingEinkService {
         }
         mPanel = null;
         mPanelSubtitle = null;
-        mResetAutoBtn = null;
-        mFastPill = null;
-        mReadingPill = null;
         mInvertBtn = null;
         mAutoBtn = null;
         mPowerBtn = null;
@@ -671,6 +759,13 @@ final class FloatingEinkService {
         mColdValue = null;
         mWarmValue = null;
         mBubbleSwitch = null;
+        mUseDefaultBtn = null;
+        mSpeedHint = null;
+        mVolumeBar = null;
+        mVolumeValue = null;
+        mSleepStatus = null;
+        mSleepBtn = null;
+        mCleanFreqBtn = null;
         mSpeedPills.clear();
     }
 
@@ -722,6 +817,66 @@ final class FloatingEinkService {
         return bar;
     }
 
+    private SeekBar buildVolumeRow(LinearLayout parent, TextView valueView) {
+        LinearLayout row = new LinearLayout(mContext);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(0, dp(4), 0, dp(2));
+
+        TextView lbl = label("Volume", 13, INK, true);
+        row.addView(lbl, new LinearLayout.LayoutParams(dp(60), ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        SeekBar bar = new SeekBar(mContext);
+        int max = Math.max(1, mAudioManager != null
+                ? mAudioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC) : 15);
+        bar.setMax(max);
+        bar.setPadding(dp(8), dp(6), dp(8), dp(6));
+        bar.setSplitTrack(false);
+        bar.setProgressDrawable(einkTrackDrawable());
+        bar.setThumb(einkThumbDrawable());
+        bar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override
+            public void onProgressChanged(SeekBar seekBar, int progress, boolean fromUser) {
+                if (!fromUser) return;
+                valueView.setText(progress + " / " + seekBar.getMax());
+                if (mAudioManager != null) {
+                    try {
+                        mAudioManager.setStreamVolume(AudioManager.STREAM_MUSIC, progress, 0);
+                    } catch (RuntimeException ignored) {
+                    }
+                }
+            }
+
+            @Override
+            public void onStartTrackingTouch(SeekBar seekBar) {
+            }
+
+            @Override
+            public void onStopTrackingTouch(SeekBar seekBar) {
+                updateVolumeUi();
+            }
+        });
+        row.addView(bar, new LinearLayout.LayoutParams(0, dp(36), 1f));
+
+        valueView.setGravity(Gravity.END);
+        row.addView(valueView, new LinearLayout.LayoutParams(
+                dp(64), ViewGroup.LayoutParams.WRAP_CONTENT));
+        parent.addView(row);
+        return bar;
+    }
+
+    private void updateVolumeUi() {
+        if (mVolumeBar == null || mVolumeValue == null) return;
+        int max = Math.max(1, mAudioManager != null
+                ? mAudioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC) : 15);
+        int vol = mAudioManager != null
+                ? mAudioManager.getStreamVolume(AudioManager.STREAM_MUSIC) : 0;
+        vol = clamp(vol, 0, max);
+        mVolumeBar.setMax(max);
+        mVolumeBar.setProgress(vol);
+        mVolumeValue.setText(vol + " / " + max);
+    }
+
     private void scheduleLightWrite(boolean isCold, int val) {
         int clamped = Math.max(0, Math.min(100, val));
         if (isCold) mPendingCold = clamped;
@@ -755,40 +910,37 @@ final class FloatingEinkService {
         if (wrote) mLastLightWrite = SystemClock.uptimeMillis();
     }
 
-    private void applyProfileChoice(int profile) {
-        // Choosing a profile means leaving any advanced speed-mode override.
-        Settings.System.putString(mResolver, Keys.EINK_SPEED_MODE, Eink.SPEED_AUTO);
+    private void resetSpeedDefault() {
         if (isTargetApp(mTopPackage)) {
+            Map<String, String> speedMap = Eink.getAppSpeedModes(mResolver);
+            speedMap.remove(mTopPackage);
+            Eink.putAppSpeedModes(mResolver, speedMap);
             Map<String, Integer> map = Eink.getAppProfiles(mResolver);
-            map.put(mTopPackage, profile);
+            map.remove(mTopPackage);
             Eink.putAppProfiles(mResolver, map);
         } else {
-            Eink.setProfile(mResolver, profile);
+            Settings.System.putString(mResolver, Keys.EINK_SPEED_MODE, Eink.SPEED_AUTO);
         }
+        Eink.requestRepaint();
         updatePanelState();
     }
 
     private void toggleInvertApp() {
-        if (!isTargetApp(mTopPackage)) {
-            applyProfileChoice(Eink.PROFILE_DEFAULT);
-            return;
-        }
+        if (!isTargetApp(mTopPackage)) return;
         Map<String, Integer> map = Eink.getAppProfiles(mResolver);
         Integer own = map.get(mTopPackage);
         if (own != null && own == Eink.APP_INVERTED) {
             map.remove(mTopPackage);
         } else {
+            // Per-app speed mode wins over profiles, so clear it for the inverted profile.
+            Map<String, String> speedMap = Eink.getAppSpeedModes(mResolver);
+            if (speedMap.remove(mTopPackage) != null) {
+                Eink.putAppSpeedModes(mResolver, speedMap);
+            }
             map.put(mTopPackage, Eink.APP_INVERTED);
         }
         Eink.putAppProfiles(mResolver, map);
-        updatePanelState();
-    }
-
-    private void resetAppProfile() {
-        if (!isTargetApp(mTopPackage)) return;
-        Map<String, Integer> map = Eink.getAppProfiles(mResolver);
-        map.remove(mTopPackage);
-        Eink.putAppProfiles(mResolver, map);
+        Eink.requestRepaint();
         updatePanelState();
     }
 
@@ -807,6 +959,122 @@ final class FloatingEinkService {
                         : Settings.System.SCREEN_BRIGHTNESS_MODE_AUTOMATIC);
     }
 
+    private void cycleCleanFrequency() {
+        int cur = Settings.System.getInt(mResolver, Keys.EINK_CLEAN_FREQUENCY, 10);
+        int next = CLEAN_CYCLE_OPTIONS[0];
+        for (int opt : CLEAN_CYCLE_OPTIONS) {
+            if (opt > cur) {
+                next = opt;
+                break;
+            }
+        }
+        Settings.System.putInt(mResolver, Keys.EINK_CLEAN_FREQUENCY, next);
+        updatePanelState();
+    }
+
+    private void toggleSleepScreen() {
+        boolean on = Settings.System.getInt(mResolver, Keys.SLEEP_PHOTO_ENABLED, 0) != 0;
+        if (!on && SleepPhotoManager.count(mContext) == 0) {
+            Toast.makeText(mContext, "Add sleep images first", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        Settings.System.putInt(mResolver, Keys.SLEEP_PHOTO_ENABLED, on ? 0 : 1);
+        SleepPhotoManager.bumpVersion(mResolver);
+        updatePanelState();
+    }
+
+    private void addSleepImages() {
+        hidePanel();
+        Intent intent = new Intent(mContext, SettingsActivity.class);
+        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+        intent.putExtra(SettingsActivity.EXTRA_FRAGMENT, SleepScreenFragment.class.getName());
+        intent.putExtra(SleepScreenFragment.EXTRA_PICK_PHOTOS, true);
+        mContext.startActivity(intent);
+    }
+
+    private void previewSleep() {
+        hidePanel();
+        File current = SleepPhotoManager.currentFile(mContext);
+        if (current == null || !current.isFile()) {
+            Toast.makeText(mContext, "Add sleep images first", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        final String path = current.getAbsolutePath();
+        new Thread(() -> {
+            Bitmap bmp = BitmapFactory.decodeFile(path);
+            mHandler.post(() -> showSleepPreview(bmp));
+        }, "HiBreakSleepPreviewLoad").start();
+    }
+
+    private void showSleepPreview(Bitmap bmp) {
+        if (bmp == null) {
+            Toast.makeText(mContext, "Could not load sleep image", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        hideSleepPreview();
+        if (mWm == null) {
+            bmp.recycle();
+            return;
+        }
+        FrameLayout root = new FrameLayout(mContext);
+        root.setBackgroundColor(INK);
+        ImageView image = new ImageView(mContext);
+        image.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        image.setImageBitmap(bmp);
+        root.addView(image, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        TextView hint = label("Sleep preview · tap to close", 12, INK, false);
+        hint.setBackground(box(PAPER, INK, Math.max(1, dp(1)), dp(8)));
+        hint.setPadding(dp(10), dp(4), dp(10), dp(4));
+        FrameLayout.LayoutParams hintLp = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
+                Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
+        hintLp.bottomMargin = dp(24);
+        root.addView(hint, hintLp);
+        root.setClickable(true);
+        root.setOnClickListener(v -> hideSleepPreview());
+        WindowManager.LayoutParams lp = new WindowManager.LayoutParams(
+                WindowManager.LayoutParams.MATCH_PARENT,
+                WindowManager.LayoutParams.MATCH_PARENT,
+                WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+                        | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
+                        | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+                PixelFormat.OPAQUE);
+        lp.gravity = Gravity.TOP | Gravity.LEFT;
+        lp.windowAnimations = 0;
+        try {
+            lp.setFitInsetsTypes(0);
+        } catch (Throwable ignored) {
+        }
+        lp.setTitle("HiBreakSleepPreview");
+        try {
+            mWm.addView(root, lp);
+            mSleepPreview = root;
+            mSleepPreviewBitmap = bmp;
+            mHandler.removeCallbacks(mPreviewEnd);
+            mHandler.postDelayed(mPreviewEnd, PREVIEW_MS);
+        } catch (RuntimeException e) {
+            Log.w(TAG, "sleep preview failed", e);
+            bmp.recycle();
+        }
+    }
+
+    private void hideSleepPreview() {
+        mHandler.removeCallbacks(mPreviewEnd);
+        if (mSleepPreview != null && mWm != null) {
+            try {
+                if (mSleepPreview.isAttachedToWindow()) mWm.removeViewImmediate(mSleepPreview);
+            } catch (RuntimeException ignored) {
+            }
+        }
+        mSleepPreview = null;
+        if (mSleepPreviewBitmap != null) {
+            mSleepPreviewBitmap.recycle();
+            mSleepPreviewBitmap = null;
+        }
+    }
+
     private void openSettings(String fragmentClass) {
         hidePanel();
         Intent intent = new Intent(mContext, SettingsActivity.class);
@@ -818,39 +1086,77 @@ final class FloatingEinkService {
     }
 
     private void updatePanelState() {
-        if (mPanel == null || !mPanel.isAttachedToWindow()) return;
+        if (mPanel == null) return;
 
         Map<String, Integer> map = Eink.getAppProfiles(mResolver);
+        Map<String, String> speedMap = Eink.getAppSpeedModes(mResolver);
         int global = Eink.getProfile(mResolver);
         boolean hasTarget = isTargetApp(mTopPackage);
         Integer own = hasTarget ? map.get(mTopPackage) : null;
-        int eff = Eink.profileFor(map, mTopPackage, global);
+        String ownSpeed = hasTarget ? speedMap.get(mTopPackage) : null;
+        String globalSpeed = Settings.System.getString(mResolver, Keys.EINK_SPEED_MODE);
 
-        String speedKey = Settings.System.getString(mResolver, Keys.EINK_SPEED_MODE);
-        String manual = Eink.speedModeLabel(speedKey);
-        String modeText = manual != null ? manual
-                : eff == Eink.PROFILE_READING ? "Reading"
-                : eff == Eink.APP_INVERTED ? "Inverted" : "Fast";
-        String scope = hasTarget ? appLabel(mTopPackage) : "Global";
-        String tag = manual != null ? "Manual"
-                : (hasTarget && own != null) ? "Custom"
-                : (hasTarget && Eink.READING_APPS.contains(mTopPackage)) ? "Reader" : "Auto";
+        String modeText = Eink.effectiveModeLabel(mResolver, hasTarget ? mTopPackage : null);
+        String scope = hasTarget ? appLabel(mTopPackage) : "Global Default";
+        String tag;
+        if (!hasTarget) {
+            tag = Eink.speedModeValue(globalSpeed) != null ? "Default" : "Auto";
+        } else if (ownSpeed != null || own != null) {
+            tag = "Per-app";
+        } else if (Eink.READING_APPS.contains(mTopPackage)
+                && Eink.speedModeValue(globalSpeed) == null) {
+            tag = "Reader";
+        } else {
+            tag = "Global";
+        }
         mPanelSubtitle.setText(scope + " · " + modeText + " (" + tag + ")");
 
-        mResetAutoBtn.setVisibility(hasTarget && own != null ? View.VISIBLE : View.GONE);
+        String selectedKey = null;
+        boolean useDefault = false;
+        if (hasTarget) {
+            if (ownSpeed != null && Eink.speedModeValue(ownSpeed) != null) {
+                selectedKey = ownSpeed;
+            } else if (own != null && own == Eink.PROFILE_READING) {
+                selectedKey = Eink.SPEED_READING;
+            } else if (own != null && own == Eink.APP_INVERTED) {
+                useDefault = false;
+            } else {
+                useDefault = true;
+            }
+        } else if (Eink.speedModeValue(globalSpeed) != null) {
+            selectedKey = globalSpeed;
+        } else {
+            useDefault = true;
+        }
+        for (Map.Entry<String, TextView> e : mSpeedPills.entrySet()) {
+            stylePill(e.getValue(), e.getKey().equals(selectedKey));
+        }
+        if (mUseDefaultBtn != null) stylePill(mUseDefaultBtn, useDefault);
+        if (mSpeedHint != null) {
+            String hintKey = selectedKey != null ? selectedKey
+                    : (Eink.speedModeValue(globalSpeed) != null ? globalSpeed : Eink.SPEED_AUTO);
+            mSpeedHint.setText(Eink.speedModeHint(hintKey));
+        }
 
-        boolean fastSelected = eff == Eink.PROFILE_DEFAULT;
-        boolean readingSelected = eff == Eink.PROFILE_READING;
-        boolean invertedSelected = eff == Eink.APP_INVERTED;
-
-        styleModeCard(mFastPill, mFastTitle, mFastSub, fastSelected);
-        styleModeCard(mReadingPill, mReadingTitle, mReadingSub, readingSelected);
+        boolean invertedSelected = hasTarget && own != null && own == Eink.APP_INVERTED;
         stylePill(mInvertBtn, invertedSelected);
         mInvertBtn.setVisibility(hasTarget ? View.VISIBLE : View.GONE);
 
-        String speed = speedKey != null ? speedKey : Eink.SPEED_AUTO;
-        for (Map.Entry<String, TextView> e : mSpeedPills.entrySet()) {
-            stylePill(e.getValue(), e.getKey().equals(speed));
+        if (mCleanFreqBtn != null) {
+            int freq = Settings.System.getInt(mResolver, Keys.EINK_CLEAN_FREQUENCY, 10);
+            freq = Math.max(0, Math.min(100, freq));
+            mCleanFreqBtn.setText(freq == 0 ? "Off" : freq + " updates");
+        }
+
+        int sleepCount = SleepPhotoManager.count(mContext);
+        boolean sleepOn = Settings.System.getInt(mResolver, Keys.SLEEP_PHOTO_ENABLED, 0) != 0;
+        if (mSleepStatus != null) {
+            mSleepStatus.setText(sleepCount + (sleepCount == 1 ? " image" : " images")
+                    + " · " + (sleepOn ? "ON" : "OFF"));
+        }
+        if (mSleepBtn != null) {
+            mSleepBtn.setText("Sleep screen: " + (sleepOn ? "ON" : "OFF"));
+            stylePill(mSleepBtn, sleepOn);
         }
 
         boolean lightOn = Settings.System.getInt(mResolver, Keys.FRONTLIGHT_ENABLED, 1) != 0;
@@ -871,6 +1177,8 @@ final class FloatingEinkService {
             mColdValue.setText(cold + "%");
             mWarmValue.setText(warm + "%");
         }
+
+        updateVolumeUi();
 
         boolean bubbleOn = Settings.System.getInt(mResolver, Keys.BUBBLE_ENABLED, 0) != 0;
         mBubbleSwitch.setTag(Boolean.TRUE);
@@ -946,15 +1254,31 @@ final class FloatingEinkService {
     }
 
     private void addSpeedPill(LinearLayout row, String text, String key) {
-        TextView tv = pillButton(text, 11, false, () -> selectSpeedMode(key));
-        mSpeedPills.put(key, tv);
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(34), 1f);
+        final String pillKey = key;
+        TextView tv = pillButton(text, 10, false, () -> {
+            if (PANEL_DEFAULT.equals(pillKey)) resetSpeedDefault();
+            else selectSpeedMode(pillKey);
+        });
+        tv.setPadding(dp(2), dp(4), dp(2), dp(4));
+        if (PANEL_DEFAULT.equals(pillKey)) mUseDefaultBtn = tv;
+        else mSpeedPills.put(pillKey, tv);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(36), 1f);
         lp.setMargins(dp(2), dp(2), dp(2), dp(2));
         row.addView(tv, lp);
     }
 
     private void selectSpeedMode(String key) {
-        Settings.System.putString(mResolver, Keys.EINK_SPEED_MODE, key);
+        if (isTargetApp(mTopPackage)) {
+            // Save strictly for the foreground app, without changing the global mode.
+            Map<String, String> speedMap = Eink.getAppSpeedModes(mResolver);
+            Map<String, Integer> profMap = Eink.getAppProfiles(mResolver);
+            speedMap.put(mTopPackage, key);
+            profMap.remove(mTopPackage);
+            Eink.putAppSpeedModes(mResolver, speedMap);
+            Eink.putAppProfiles(mResolver, profMap);
+        } else {
+            Settings.System.putString(mResolver, Keys.EINK_SPEED_MODE, key);
+        }
         Eink.requestRepaint();
         updatePanelState();
     }

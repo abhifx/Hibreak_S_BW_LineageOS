@@ -189,6 +189,7 @@
     <string name="speed_mode_fast">Fast: greys, slower updates</string>
     <string name="speed_mode_hd256">HD 256: best greys and photos, slow</string>
     <string name="speed_mode_regal">Regal: highest quality, slowest</string>
+    <string name="speed_mode_reading">Reading: clean GC16 page refresh</string>
     <string name="eink_refresh_now">Refresh screen now</string>
     <string name="eink_refresh_now_summary">One full refresh to clear ghosting</string>
     <string name="home_refresh">Clean the home screen</string>
@@ -246,6 +247,7 @@
         <item>@string/speed_mode_fast</item>
         <item>@string/speed_mode_hd256</item>
         <item>@string/speed_mode_regal</item>
+        <item>@string/speed_mode_reading</item>
     </string-array>
     <string-array name="speed_mode_values">
         <item>auto</item>
@@ -255,6 +257,7 @@
         <item>fast</item>
         <item>hd256</item>
         <item>regal</item>
+        <item>reading</item>
     </string-array>
     <string-array name="app_profile_entries">
         <item>@string/app_profile_automatic</item>

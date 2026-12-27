@@ -74,7 +74,8 @@ class EinkPolicy {
             }
         };
         for (String key : new String[] {Keys.EINK_PROFILE, Keys.EINK_APP_PROFILES,
-                Keys.EINK_APP_SPEED_MODES, Keys.EINK_SPEED_MODE, Keys.EINK_FAST_MAPS}) {
+                Keys.EINK_APP_SPEED_MODES, Keys.EINK_SPEED_MODE, Keys.EINK_FAST_MAPS,
+                Keys.EINK_CLEAN_FREQUENCY}) {
             mResolver.registerContentObserver(Settings.System.getUriFor(key), false, observer);
         }
         try {
@@ -191,33 +192,45 @@ class EinkPolicy {
 
     private void applyAll() {
         applyFastGreyBand();
+        applyCleanFrequency();
         applyMode();
     }
 
+    private void applyCleanFrequency() {
+        int freq = Settings.System.getInt(mResolver, Keys.EINK_CLEAN_FREQUENCY, 10);
+        freq = Math.max(0, Math.min(100, freq));
+        SystemProperties.set(Eink.PROP_CLEAN_FREQ, Integer.toString(freq));
+    }
+
     private void applyMode() {
-        String manual = Eink.speedModeValue(
+        // Priority: per-app speed mode > per-app profile (e.g. inverted dark app) >
+        // global speed mode > Auto profile (known e-reader Reading else global profile).
+        String globalSpeed = Eink.speedModeValue(
                 Settings.System.getString(mResolver, Keys.EINK_SPEED_MODE));
         String appSpeed = mTopPackage != null ? getCachedAppSpeedModes().get(mTopPackage) : null;
         String appSpeedValue = Eink.speedModeValue(appSpeed);
+        Integer ownProfile = mTopPackage != null ? getCachedAppProfiles().get(mTopPackage) : null;
         String value;
-        boolean invert;
-        if (manual != null) {
-            // Advanced speed mode: one composer mode for everything, no per-app profiles.
-            value = manual;
-            invert = false;
-        } else if (appSpeedValue != null) {
-            // Per-app speed mode (e.g. HD 256 for the browser or a reader): it replaces the
-            // profile while that app is in front, because a composer mode is not a profile.
+        boolean invert = false;
+        if (appSpeedValue != null) {
             value = appSpeedValue;
-            invert = false;
+        } else if (ownProfile != null) {
+            invert = ownProfile == Eink.APP_INVERTED;
+            if (invert && ((mPowerManager != null && !mPowerManager.isInteractive())
+                    || (mKeyguardManager != null && mKeyguardManager.isKeyguardLocked()))) {
+                // Never invert the sleep screen or lock screen when an inverted app (e.g. Clock)
+                // happens to be in the foreground.
+                invert = false;
+            }
+            value = Integer.toString(Eink.modeFor(ownProfile));
+        } else if (globalSpeed != null) {
+            value = globalSpeed;
         } else {
             int profile = Eink.profileFor(getCachedAppProfiles(), mTopPackage,
                     Eink.getProfile(mResolver));
             invert = profile == Eink.APP_INVERTED;
             if (invert && ((mPowerManager != null && !mPowerManager.isInteractive())
                     || (mKeyguardManager != null && mKeyguardManager.isKeyguardLocked()))) {
-                // Never invert the sleep screen or lock screen when an inverted app (e.g. Clock)
-                // happens to be in the foreground.
                 invert = false;
             }
             value = Integer.toString(Eink.modeFor(profile));

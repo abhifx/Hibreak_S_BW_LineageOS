@@ -96,11 +96,15 @@ final class Eink {
     static final String SPEED_EXTREME = "extreme";
     static final String SPEED_HYPER = "hyper";
     static final String SPEED_A2 = "a2";
+    /** Reading profile (CLEAN/GC16 0xB0) as an explicit per-app speed mode. */
+    static final String SPEED_READING = "reading";
+    static final String PROP_CLEAN_FREQ = "vendor.xrz.clean_frequency";
     private static final String SPEED_MODE_HD256_VALUE = "2147483825";
     private static final String[] SPEED_MODE_KEYS = {
-            SPEED_A2, SPEED_HYPER, SPEED_EXTREME, SPEED_FAST, SPEED_HD256, SPEED_REGAL};
+            SPEED_A2, SPEED_HYPER, SPEED_EXTREME, SPEED_FAST, SPEED_HD256, SPEED_REGAL,
+            SPEED_READING};
     private static final String[] SPEED_MODE_VALUES = {
-            "16", "183", "179", "178", SPEED_MODE_HD256_VALUE, "180"};
+            "16", "183", "179", "178", SPEED_MODE_HD256_VALUE, "180", "176"};
     /** E-readers that use Reading unless the user picked something else for them. */
     static final Set<String> READING_APPS = Set.of(
             "com.amazon.kindle",
@@ -152,7 +156,54 @@ final class Eink {
         if (SPEED_EXTREME.equals(key)) return "Extreme";
         if (SPEED_HYPER.equals(key)) return "Hyper";
         if (SPEED_A2.equals(key)) return "A2";
+        if (SPEED_READING.equals(key)) return "Reading";
         return null;
+    }
+
+    /** One-line explanation of a speed mode for the floating panel. */
+    static String speedModeHint(String key) {
+        if (SPEED_A2.equals(key)) return "A2: fastest 1-bit updates, no greys.";
+        if (SPEED_HYPER.equals(key)) return "Hyper: fast 1-bit updates.";
+        if (SPEED_EXTREME.equals(key)) return "Extreme: everyday UI (0xB3, 16 grey).";
+        if (SPEED_FAST.equals(key)) return "Fast: 16-level greys, slower updates (0xB2).";
+        if (SPEED_HD256.equals(key)) return "HD 256: best greys and photos, slow.";
+        if (SPEED_REGAL.equals(key)) return "Regal: smoothest greys for reading.";
+        if (SPEED_READING.equals(key)) return "Reading: clean GC16 page refresh (0xB0).";
+        return "Default: follows the active profile and per-app overrides.";
+    }
+
+    /** Compact badge text for the floating E bubble, or null for Auto. */
+    static String speedModeShortBadge(String key) {
+        if (SPEED_HD256.equals(key)) return "HD";
+        if (SPEED_REGAL.equals(key)) return "RGL";
+        if (SPEED_FAST.equals(key)) return "FST";
+        if (SPEED_EXTREME.equals(key)) return "EXT";
+        if (SPEED_HYPER.equals(key)) return "HYP";
+        if (SPEED_A2.equals(key)) return "A2";
+        if (SPEED_READING.equals(key)) return "READ";
+        return null;
+    }
+
+    /**
+     * Effective mode label for a foreground package, using the same priority as EinkPolicy:
+     * per-app speed mode, then per-app profile, then global speed mode, then Auto profile.
+     */
+    static String effectiveModeLabel(ContentResolver cr, String pkg) {
+        if (pkg != null) {
+            String appSpeed = speedModeLabel(getAppSpeedModes(cr).get(pkg));
+            if (appSpeed != null) return appSpeed;
+            Integer own = getAppProfiles(cr).get(pkg);
+            if (own != null) {
+                if (own == APP_INVERTED) return "Inverted";
+                return own == PROFILE_READING ? "Reading" : "Extreme";
+            }
+        }
+        String global = speedModeLabel(Settings.System.getString(cr, Keys.EINK_SPEED_MODE));
+        if (global != null) return global;
+        int eff = profileFor(getAppProfiles(cr), pkg, getProfile(cr));
+        if (eff == PROFILE_READING) return "Reading";
+        if (eff == APP_INVERTED) return "Inverted";
+        return "Extreme";
     }
 
     static boolean isHd256(String modeValue) {
