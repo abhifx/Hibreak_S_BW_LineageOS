@@ -260,22 +260,29 @@ class FrontLightController implements DisplayManager.DisplayListener, SensorEven
 
         boolean wasOn = mWasOn;
         mWasOn = on;
-        if (on && auto && wasOn && !sliderChanged) {
-            if (Math.abs(cold - mTargetCold) < 3 && Math.abs(warm - mTargetWarm) < 3
-                    && (cold == 0) == (mTargetCold == 0)
-                    && (warm == 0) == (mTargetWarm == 0)) {
-                return;
-            }
-            mTargetCold = cold;
-            mTargetWarm = warm;
+        if (!on) {
+            // Sleep or frontlight off: both channels off at once.
             mHandler.removeCallbacks(mRampStep);
-            rampStep();
-        } else {
-            mHandler.removeCallbacks(mRampStep);
-            mTargetCold = cold;
-            mTargetWarm = warm;
-            applyChannels(cold, warm);
+            mTargetCold = 0;
+            mTargetWarm = 0;
+            applyChannels(0, 0);
+            return;
         }
+        if (wasOn && !sliderChanged && cold == mTargetCold && warm == mTargetWarm) {
+            return;
+        }
+        if (wasOn && auto && !sliderChanged
+                && Math.abs(cold - mTargetCold) < 3 && Math.abs(warm - mTargetWarm) < 3
+                && (cold == 0) == (mTargetCold == 0)
+                && (warm == 0) == (mTargetWarm == 0)) {
+            return;
+        }
+        // Ramp to every new level, including turning on from off: both channels
+        // start dim and climb gradually to the requested brightness.
+        mTargetCold = cold;
+        mTargetWarm = warm;
+        mHandler.removeCallbacks(mRampStep);
+        rampStep();
     }
 
     private void rampStep() {
