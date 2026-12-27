@@ -1,0 +1,35 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: HiBreak Local Build <hibreak-local@example.invalid>
+Date: Mon, 28 Dec 2026 01:20:00 +0530
+Subject: [PATCH] SurfaceFlinger: guard hotplug error before Scheduler init
+
+MTK's HWC reports a phantom display 3 (HAL ID) that disconnects during
+the initial hotplug pass.  configureLocked() runs before initScheduler(),
+so mScheduler is still null when the failed connect is reported and
+Scheduler::dispatchHotplugError() dereferences it (fault at 0xf8),
+killing surfaceflinger in a boot loop.  Only dispatch the error when a
+Scheduler already exists; during the initial pass there are no event
+threads to notify yet.
+
+diff --git a/services/surfaceflinger/SurfaceFlinger.cpp b/services/surfaceflinger/SurfaceFlinger.cpp
+index acec3ac..bfcf36e 100644
+--- a/services/surfaceflinger/SurfaceFlinger.cpp
++++ b/services/surfaceflinger/SurfaceFlinger.cpp
+@@ -4203,8 +4203,12 @@ bool SurfaceFlinger::configureLocked() {
+                         processHotplugConnect(displayId, hwcDisplayId, std::move(*info),
+                                               displayString.c_str(), event);
+                 if (!activeModeIdOpt) {
+-                    mScheduler->dispatchHotplugError(
+-                            static_cast<int32_t>(DisplayHotplugEvent::ERROR_UNKNOWN));
++                    // configureLocked() runs before initScheduler(); there is no
++                    // event thread to notify yet during the initial hotplug pass.
++                    if (mScheduler) {
++                        mScheduler->dispatchHotplugError(
++                                static_cast<int32_t>(DisplayHotplugEvent::ERROR_UNKNOWN));
++                    }
+                     getHwComposer().disconnectDisplay(displayId);
+                     continue;
+                 }
+-- 
+2.43.0
+
