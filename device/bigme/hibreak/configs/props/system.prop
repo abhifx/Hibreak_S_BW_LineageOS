@@ -66,17 +66,17 @@ debug.sysui.eink_palette=1
 debug.sysui.eink_sleep=1
 debug.sf.eink_sleep=1
 debug.hwui.eink_text=1
-debug.hwui.eink_glyphs=2
+# 4 = anti-aliased glyphs grid-fitted by FreeType's autohinter (integer stems, smooth curves).
+debug.hwui.eink_glyphs=4
 debug.hwui.eink_text_faded_alpha=70
 debug.eink.windows=1
 debug.eink.no_ripple=1
 debug.hwui.eink_no_shadow=1
 debug.eink.touch_boost_ms=250
 debug.sf.eink_enhance=100
-# 2 = the enhancement pass: continuous grey out, the vendor does the single
-# 16-level dither. 3 would quantize to 16 levels here and the vendor quantizes
-# again (measured: bands crushed to 51 with render=3, all visible with 2).
-debug.sf.eink_render=2
+# 3 = the e-ink render pass: text/edge enhancement and edge-aware anti-aliasing.
+# The legacy pass (2) was removed; values below 3 leave the pass off.
+debug.sf.eink_render=3
 debug.sf.eink.gamma_x100=200
 debug.sf.eink.gamma16_x100=180
 debug.sf.eink.fast_full=2

@@ -1,0 +1,37 @@
+--- a/libs/hwui/Properties.h
++++ b/libs/hwui/Properties.h
+@@ -314,7 +314,8 @@
+     static bool einkText;
+     // E-ink glyph rendering (debug.hwui.eink_glyphs), with einkText: 0 = anti-aliased as usual,
+     // 1 = 1-bit glyphs, 2 = 1-bit glyphs grid-fitted by FreeType's autohinter (every stem a
+-    // whole number of pixels: even strokes on a black-and-white panel), 3 = as 2 in fake bold.
++    // whole number of pixels: even strokes on a black-and-white panel), 3 = as 2 in fake bold,
++    // 4 = anti-aliased glyphs grid-fitted by FreeType's autohinter (integer stems, smooth curves).
+     static int einkGlyphs;
+     // Alpha for clearly faded text (alpha < 0.5: hints, disabled widgets), so it shows as a
+     // dense even grey on the panel instead of a few specks (debug.hwui.eink_text_faded_alpha,
+--- a/libs/hwui/hwui/DrawTextFunctor.h
++++ b/libs/hwui/hwui/DrawTextFunctor.h
+@@ -143,16 +143,18 @@
+ 
+ // E-ink glyphs (Properties::einkGlyphs): rasterised straight to black and white instead of
+ // anti-aliased and thresholded later (which leaves stems 2 or 3 px wide at random, blotchy).
+-// With the autohinter every stem and bar lands on whole pixels, so equal strokes stay equal.
+-// Glyph origins on whole pixels too (no subpixel positioning): hinted shapes need it.
++// With the autohinter every stem and bar lands on whole pixels, so equal strokes stay equal;
++// mode 4 keeps grayscale anti-aliasing for curves and diagonals while keeping stems
++// integer-aligned. Glyph origins on whole pixels too (no subpixel positioning): hinted shapes
++// need it.
+ static void applyEinkGlyphs(Paint* p) {
+     const int mode = uirenderer::Properties::einkGlyphs;
+     SkFont& font = p->getSkFont();
+-    font.setEdging(SkFont::Edging::kAlias);
++    font.setEdging(mode == 4 ? SkFont::Edging::kAntiAlias : SkFont::Edging::kAlias);
+     font.setSubpixel(false);
+     font.setHinting(mode >= 2 ? SkFontHinting::kFull : SkFontHinting::kNone);
+     font.setForceAutoHinting(mode >= 2);
+-    if (mode >= 3) font.setEmbolden(true);
++    if (mode == 3) font.setEmbolden(true);
+ }
+ 
+ class DrawTextFunctor {

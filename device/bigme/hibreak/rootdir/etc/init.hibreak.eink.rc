@@ -23,7 +23,10 @@ on boot
 
 on property:sys.boot_completed=1
     # Panel-side anti-aliasing is a runtime knob only: the driver resets
-    # anti_alias during boot, and init's `write` takes a single value argument.
+    # anti_alias to "1 0" during boot. A single value is enough: "1" is parsed
+    # as enabled and reads back "1 1". Write it once boot has completed, when
+    # the debugfs node exists.
+    write /sys/kernel/debug/eink_debug/anti_alias 1
     # Double-tap to wake: the FocalTech controller detects the gesture itself
     # (bit 0 = double tap). Keeps the touch controller partly powered while the
     # screen is off, so it costs a little standby battery.
@@ -60,8 +63,11 @@ on boot
     # the render pass's 16 levels inside that window keeps them all visible.
     setprop debug.sf.eink.out_lo_x1000 100
     setprop debug.sf.eink.out_hi_x1000 900
-    # Enhancement pass (continuous grey); the vendor does the only 16-level dither.
-    setprop debug.sf.eink_render 2
+    # E-ink render pass: text/edge enhancement and edge-aware anti-aliasing.
+    # 3 = on; the legacy value 2 was removed and leaves the pass off.
+    setprop debug.sf.eink_render 3
+    # HWUI glyphs: 4 = grid-fitted anti-aliased glyphs (smooth curves, integer stems).
+    setprop debug.hwui.eink_glyphs 4
     # Settle tuning: return to the resting mode soon after motion (the default
     # 700 ms delays the HD repaint) and repaint after a shorter clean hold.
     setprop debug.sf.eink_motion.end_ms 300
