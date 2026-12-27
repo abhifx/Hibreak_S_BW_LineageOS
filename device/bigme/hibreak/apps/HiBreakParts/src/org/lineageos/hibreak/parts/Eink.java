@@ -113,6 +113,8 @@ final class Eink {
     static final String PROP_INVERT = "vendor.xrz.hibreak_eink_invert";
     private static final int WAVEFORM_GC16 = 4;
     private static final int SF_TRANSACTION_REPAINT = 1004;
+    private static final java.util.concurrent.atomic.AtomicBoolean sRefreshing =
+            new java.util.concurrent.atomic.AtomicBoolean(false);
 
     private Eink() {}
 
@@ -219,10 +221,45 @@ final class Eink {
         Settings.System.putString(cr, Keys.EINK_APP_SPEED_MODES, sb.toString());
     }
 
-    /** One full GC16 refresh of whatever is on screen now (clears ghosting). */
+    /**
+     * One clean full-screen GC16 refresh that wipes ghosting and guarantees the final settled
+     * frame uses the active mode's clean dither (instead of inheriting 1-bit dither=3 from Fast/
+     * Extreme or stalling on a skipped static frame).
+     */
     static void fullRefresh() {
-        SystemProperties.set(PROP_FORCE_MODE, Integer.toString(WAVEFORM_GC16));
-        requestRepaint();
+        if (!sRefreshing.compareAndSet(false, true)) return;
+        new Thread(() -> {
+            final String prevMode = SystemProperties.get(PROP_GLOBAL_MODE, "179");
+            final String prevDither = SystemProperties.get(PROP_DITHER, "0");
+            final boolean wasHd = isHd256(prevMode);
+            try {
+                // Step 1: full GC16 flash under HD256 (dither=1 / 16-level, never 1-bit dither=3).
+                if (!wasHd) {
+                    SystemProperties.set(PROP_DITHER, "1");
+                    SystemProperties.set(PROP_GLOBAL_MODE, SPEED_MODE_HD256_VALUE);
+                }
+                SystemProperties.set(PROP_FORCE_MODE, Integer.toString(WAVEFORM_GC16));
+                requestRepaint();
+                try {
+                    Thread.sleep(220);
+                } catch (InterruptedException ignored) {
+                }
+                // Step 2: second repaint guarantees static screens never skip the clean commit.
+                requestRepaint();
+                try {
+                    Thread.sleep(420);
+                } catch (InterruptedException ignored) {
+                }
+                // Step 3: restore the user's active mode and settle cleanly.
+                if (!wasHd) {
+                    SystemProperties.set(PROP_DITHER, prevDither);
+                    SystemProperties.set(PROP_GLOBAL_MODE, prevMode);
+                    requestRepaint();
+                }
+            } finally {
+                sRefreshing.set(false);
+            }
+        }, "HiBreakFullRefresh").start();
     }
 
     /**
