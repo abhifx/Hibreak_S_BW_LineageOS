@@ -6,25 +6,28 @@ stock vendor partition, stock kernel/dtb/dtbo in the boot image, its own product
 config, AVB test-key chain, e-ink SurfaceFlinger/HWUI changes, HiBreakParts
 settings app, and recovery-as-boot with fastbootd.
 
-**Status: final build 2026-12-16, flashed and booting on the HiBreak S.** The phone
-runs this image set on slot `_b` (see [docs/FINAL-BUILD-20261216.md](docs/FINAL-BUILD-20261216.md)
-for verified hashes, properties and flashing notes).
+**Status: v1.2.0 build 2026-12-28, flashed and booting on the HiBreak S.** The phone
+runs this image set on slot `_b` (see [docs/RELEASE-1.2.0.md](docs/RELEASE-1.2.0.md)
+for verified hashes, changes since v1.0.0 and flashing notes).
 
 ## Release assets
 
 Raw flashable images are attached to the
-[v1.0.0 GitHub Release](https://github.com/abhifx/Hibreak_S_BW_LineageOS/releases/tag/v1.0.0)
+[v1.2.0 GitHub Release](https://github.com/abhifx/Hibreak_S_BW_LineageOS/releases/tag/v1.2.0)
 (not committed to git; each asset is under 2 GiB):
 
 | Asset | Size (bytes) | What |
 |---|---:|---|
-| `system.img` | 1,073,127,424 | LineageOS 23.2 system (e-ink SF/HWUI patches baked in) |
-| `system_ext.img` | 525,987,840 | LineageOS system_ext + HiBreakParts + gray_helper |
+| `system.img` | 1,077,108,736 | LineageOS 23.2 system (e-ink SF/HWUI, text-only AA, boot fixes) |
+| `system_ext.img` | 525,922,304 | LineageOS system_ext + HiBreakParts (Note 3 E-ink Center) + gray_helper |
 | `product-gapps.img` | 1,623,306,240 | Product partition with minimal GApps + Noto Sans VF fonts |
 | `boot-recovery.img` | 33,554,432 | Known-good recovery-as-boot image (Lineage recovery + fastbootd + adbd) |
 | `vbmeta-flags3.img` | 2,560 | AVB test-key vbmeta, flags=3 (verification disabled, matches test-key chain) |
-| `vbmeta_system.img` | 65,536 | AVB descriptor for system + system_ext + product |
+| `vbmeta_system.img` | 65,536 | AVB descriptor signed for the exact v1.2.0 system/system_ext/product |
 | `SHA256SUMS` | — | SHA-256 of every asset |
+
+The older [v1.0.0 release](https://github.com/abhifx/Hibreak_S_BW_LineageOS/releases/tag/v1.0.0)
+is kept for rollback.
 
 The proprietary MediaTek IMS service APK and the stock BROM dump are **not**
 redistributed here; extract them locally from your own dump (`scripts/extract-hibreak-blobs.sh`
@@ -38,14 +41,23 @@ and `device/bigme/hibreak/tools/ims/extract-ims.py`).
   client composition + client-target damage, cached client-target allocation for
   the vendor CPU copy (`GRALLOC_USAGE_SW_READ_OFTEN`), 16-level output window in
   the render engine, crisp text.
-- **Refresh tuning**: `debug.sf.eink_render=2`, `debug.hwui.eink_glyphs=2`,
-  `debug.sf.eink.gamma16_x100=180`, motion profile with 300 ms settle repaint.
-  `eink_render=3` was A/B tested and rejected (HD shader crushed white/greys).
+- **Refresh tuning**: `debug.sf.eink_render=2` (the legacy enhancement pass is
+  off; `eink_render=3` was A/B tested and rejected because it hurt image
+  rendering), `debug.hwui.eink_glyphs=4` (text-only grid-fitted anti-aliased
+  glyphs), `debug.sf.eink.gamma16_x100=180`, motion profile with 300 ms settle
+  repaint.
 - **Sleep/wake**: `debug.sf.eink_sleep.wake_mode=4` (GC16 first frame after
   wake), `debug.sf.eink_sleep.mode=0xb1` (16-grey sleep screen), no swipe/PIN
   keyguard; hardware double-tap wake persists across reboot.
-- **HiBreakParts** settings app (e-ink modes, frontlight, sleep screen, buttons,
-  per-app modes), **minimal GApps** (Play Store / GMS) in `product`.
+- **HiBreakParts**: e-ink modes, Note 3-style per-app refresh mode grid with
+  Use default, Media Volume slider, dual front light with smooth ramp, sleep
+  screen quick controls (toggle/add images/preview), full-screen outside-tap
+  dismiss, Full refresh every N, side-key/gesture settings; **minimal GApps**
+  (Play Store / GMS) in `product`.
+- **v1.2.0 fixes**: SurfaceFlinger null-scheduler hotplug guard, root adbd
+  permissive `su` policy, volume-rocker side-key filtering, clean GC16 full
+  refresh for long press and Clear Ghosting, per-app speed modes overriding the
+  global mode, `reading` (0xB0) per-app support, and text-only anti-aliasing.
 - **Recovery-as-boot**: Lineage recovery + fastbootd + adbd in `boot-recovery.img`.
 - **Telephony/IMS**: MediaTek IMS / VoLTE, BTA Bluetooth audio module.
 
@@ -65,9 +77,9 @@ IMAGES=/path/to/release scripts/flash-lineageos-b.sh
 or manually:
 
 ```sh
-fastboot resize-logical-partition system_b      1073127424
+fastboot resize-logical-partition system_b      1077108736
 fastboot flash system_b      system.img
-fastboot resize-logical-partition system_ext_b 525987840
+fastboot resize-logical-partition system_ext_b 525922304
 fastboot flash system_ext_b  system_ext.img
 fastboot resize-logical-partition product_b    1623306240
 fastboot flash product_b     product-gapps.img
