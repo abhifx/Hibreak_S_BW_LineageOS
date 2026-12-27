@@ -83,11 +83,12 @@ public class KeyHandler implements DeviceKeyHandler {
         if (!isExtra) {
             return event;
         }
-        // Only mtk-pmic-keys (or scan 647), never gpio_keys Volume Up or external keyboards.
+        // Only accept side-key events (including scan 647) from mtk-pmic-keys;
+        // gpio_keys emits scan 647 (KEY_SIDEVU_SONAR) alongside Volume Up/Down.
         int keypad = mKeypadDeviceId;
         if (keypad == DEVICE_UNKNOWN) {
             mHandler.post(this::resolveKeypad);
-        } else if (scan != SCAN_SIDE_KEY_EXT && event.getDeviceId() != keypad) {
+        } else if (event.getDeviceId() != keypad) {
             return event;
         }
         final KeyEvent copy = new KeyEvent(event);
