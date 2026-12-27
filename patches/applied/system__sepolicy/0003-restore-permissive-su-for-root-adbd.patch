@@ -1,0 +1,33 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: HiBreak Local Build <hibreak-local@example.invalid>
+Date: Mon, 28 Dec 2026 01:21:00 +0530
+Subject: [PATCH] sepolicy: keep su permissive for root adbd on userdebug
+
+The HiBreak bring-up product sets service.adb.root=1.  adbd then stays
+root and transitions to u:r:su:s0 via --root_seclabel.  AOSP policy no
+longer marks su permissive; without that, adbd's listen() on the
+init-created adbd socket is denied and adbd aborts in a restart loop,
+leaving no adb transport.  Keep su permissive on userdebug/eng builds as
+the earlier working HiBreak image did.
+
+diff --git a/private/su.te b/private/su.te
+index 9521a74..ad5c6f0 100644
+--- a/private/su.te
++++ b/private/su.te
+@@ -23,9 +23,10 @@ userdebug_or_eng(`
+   # own domain.
+   virtualizationservice_use(su)
+ 
+-  # do not declare su as permissive. the su binary is not included in GSI
+-  # builds (treble_arm64_bvN = no su) so the domain is never entered, and
+-  # permissive domains are rejected by the build system in user builds.
++  # HiBreak bring-up: service.adb.root=1 makes adbd transition to su;
++  # keep su permissive so root adbd can listen on its socket and open
++  # functionfs (matches the earlier working build policy).
++  permissive su;
+ 
+   app_domain(su)
+ 
+-- 
+2.43.0
+
