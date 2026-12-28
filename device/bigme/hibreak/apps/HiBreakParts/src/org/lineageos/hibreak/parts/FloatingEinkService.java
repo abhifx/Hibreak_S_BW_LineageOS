@@ -980,6 +980,7 @@ final class FloatingEinkService {
         }
         Settings.System.putInt(mResolver, Keys.SLEEP_PHOTO_ENABLED, on ? 0 : 1);
         SleepPhotoManager.bumpVersion(mResolver);
+        SleepPhotoManager.syncSleepStyle(mContext);
         updatePanelState();
     }
 

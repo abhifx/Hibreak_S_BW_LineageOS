@@ -233,6 +233,7 @@ public class SleepScreenFragment extends PreferenceFragmentCompat {
 
     private void updatePhotoSummary() {
         if (!isAdded() || mImporting) return;
+        SleepPhotoManager.syncSleepStyle(requireContext());
         int n = SleepPhotoManager.count(requireContext());
         if (mPhotoPick != null) {
             mPhotoPick.setSummary(n == 0

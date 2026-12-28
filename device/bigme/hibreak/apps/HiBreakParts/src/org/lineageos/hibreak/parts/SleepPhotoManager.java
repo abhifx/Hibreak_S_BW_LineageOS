@@ -22,6 +22,7 @@ import android.media.ExifInterface;
 import android.net.Uri;
 import android.os.Handler;
 import android.os.HandlerThread;
+import android.os.SystemProperties;
 import android.os.UserManager;
 import android.provider.Settings;
 import android.text.TextUtils;
@@ -59,7 +60,21 @@ final class SleepPhotoManager {
         mHandler = new Handler(thread.getLooper());
     }
 
+    /** Tells SurfaceFlinger (EinkMotion) whether the sleep screen is showing a photo. */
+    static void syncSleepStyle(Context context) {
+        ContentResolver cr = context.getContentResolver();
+        boolean photo = Settings.System.getInt(cr, Keys.SLEEP_PHOTO_ENABLED, 0) != 0
+                && !photoList(context).isEmpty();
+        try {
+            SystemProperties.set("persist.vendor.xrz.hibreak_sleep_style",
+                    photo ? "polaroid" : "clock");
+        } catch (RuntimeException e) {
+            Log.w(TAG, "sleep style property", e);
+        }
+    }
+
     void start() {
+        syncSleepStyle(mContext);
         IntentFilter filter = new IntentFilter(Intent.ACTION_SCREEN_OFF);
         filter.addAction(Intent.ACTION_USER_UNLOCKED);
         mContext.registerReceiver(new BroadcastReceiver() {
@@ -77,6 +92,7 @@ final class SleepPhotoManager {
 
     private void onScreenOff() {
         ContentResolver cr = mContext.getContentResolver();
+        syncSleepStyle(mContext);
         if (Settings.System.getInt(cr, Keys.SLEEP_PHOTO_ENABLED, 0) == 0) return;
         List<String> list = photoList(mContext);
         if (list.isEmpty()) return;
@@ -217,6 +233,7 @@ final class SleepPhotoManager {
             int firstNewIdx = list.size() - imported;
             Settings.System.putInt(cr, Keys.SLEEP_PHOTO_INDEX, Math.max(0, firstNewIdx));
             bumpVersion(cr);
+            syncSleepStyle(context);
             new SleepPhotoManager(context).syncLockWallpaperIfAllowed();
         }
         return imported;
@@ -233,6 +250,7 @@ final class SleepPhotoManager {
         Settings.System.putInt(cr, Keys.SLEEP_PHOTO_INDEX, 0);
         Settings.System.putInt(cr, Keys.SLEEP_PHOTO_ENABLED, 0);
         bumpVersion(cr);
+        syncSleepStyle(context);
     }
 
     static void bumpVersion(ContentResolver cr) {
