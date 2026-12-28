@@ -19,7 +19,7 @@ Raw flashable images are attached to the
 | Asset | Size (bytes) | What |
 |---|---:|---|
 | `system.img` | 1,077,108,736 | LineageOS 23.2 system (e-ink SF/HWUI, text-only AA, boot fixes) |
-| `system_ext.img` | 525,946,880 | LineageOS system_ext + HiBreakParts (Note 3 E-ink Center) + gray_helper |
+| `system_ext.img` | 525,983,744 | LineageOS system_ext + HiBreakParts (Note 3 E-ink Center) + gray_helper |
 | `product-gapps.img` | 1,623,306,240 | Product partition with minimal GApps + Noto Sans VF fonts |
 | `boot-recovery.img` | 33,554,432 | Known-good recovery-as-boot image (Lineage recovery + fastbootd + adbd) |
 | `vbmeta-flags3.img` | 2,560 | AVB test-key vbmeta, flags=3 (verification disabled, matches test-key chain) |
@@ -53,7 +53,9 @@ and `device/bigme/hibreak/tools/ims/extract-ims.py`).
   automatic sleep and the power button, with the clock, date, weather, battery,
   next event and notification icons.
 - **HiBreakParts**: e-ink modes, Note 3-style per-app refresh mode grid with
-  Use default, Media Volume slider, dual front light with smooth ramp, sleep
+  Use default, Media Volume slider, dual front light with smooth ramp, Quick
+  Settings brightness slider driving the front light plus separate Cold/Warm
+  sliders, labelled Floating E-ink Center and Clear Ghosting tiles, sleep
   screen quick controls (toggle/add images/preview), full-screen outside-tap
   dismiss, Full refresh every N, side-key/gesture settings; **minimal GApps**
   (Play Store / GMS) in `product`.
@@ -61,8 +63,9 @@ and `device/bigme/hibreak/tools/ims/extract-ims.py`).
   permissive `su` policy, volume-rocker side-key filtering, clean GC16 full
   refresh for long press and Clear Ghosting, per-app speed modes overriding the
   global mode, `reading` (0xB0) per-app support, every mode staying active even
-  with the status bar visible, text-only anti-aliasing, and custom sleep-screen
-  photos shown on automatic sleep and power-button sleep.
+  with the status bar visible, text-only anti-aliasing, custom sleep-screen
+  photos shown on automatic sleep and power-button sleep, and Quick Settings
+  front-light sliders/tiles.
 - **Recovery-as-boot**: Lineage recovery + fastbootd + adbd in `boot-recovery.img`.
 - **Telephony/IMS**: MediaTek IMS / VoLTE, BTA Bluetooth audio module.
 
@@ -84,7 +87,7 @@ or manually:
 ```sh
 fastboot resize-logical-partition system_b      1077108736
 fastboot flash system_b      system.img
-fastboot resize-logical-partition system_ext_b 525946880
+fastboot resize-logical-partition system_ext_b 525983744
 fastboot flash system_ext_b  system_ext.img
 fastboot resize-logical-partition product_b    1623306240
 fastboot flash product_b     product-gapps.img

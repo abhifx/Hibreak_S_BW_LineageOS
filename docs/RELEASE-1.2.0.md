@@ -8,11 +8,11 @@ Slot `_b` LineageOS 23.2 (Android 16) device build for the Bigme HiBreak S BW
 | Asset | Size (bytes) | SHA-256 |
 |---|---:|---|
 | `system.img` | 1,077,108,736 | `01705556a32583be02370b273482d3b105093ad8889ba9c5a2a97bbb2bee874f` |
-| `system_ext.img` | 525,946,880 | `e57e1a54de35c32bc8fd97adca6bde2ab3d27301327ea686c646514c84def314` |
+| `system_ext.img` | 525,983,744 | `8eb65b5684f81d38fa0ed89e621cc56817b9b24b89aed866437aff40f0ee0119` |
 | `product-gapps.img` | 1,623,306,240 | `92c1638ccc4b3a1d0a6395ce797f4aee7d1f948626cc80d9d7850fd91b485f7d` |
 | `boot-recovery.img` | 33,554,432 | `5054da246b4a5fa6152c4e2dcefab3e872dbd4b8e474f55fd9251f227d1f80b6` |
 | `vbmeta-flags3.img` | 2,560 | `0bedd30fa9a48ec28a189e1de1b6439e7ee1f8f45bebfed6c68afac2c07c9b30` |
-| `vbmeta_system.img` | 65,536 | `d53e8a90700e7385a1df3e4ef05fad3f1296e9d6098c2aeabfc9ad63431b63be` |
+| `vbmeta_system.img` | 65,536 | `6e3c949a1d27cfc53755c268265933dcd9851bf7fadd02b24eeeea363e000258` |
 
 `SHA256SUMS` contains the same hashes in `sha256sum` format.
 
@@ -57,6 +57,19 @@ Slot `_b` LineageOS 23.2 (Android 16) device build for the Bigme HiBreak S BW
   passing the tap to the app underneath.
 - Exposed **Full refresh every N** (`vendor.xrz.clean_frequency`).
 
+### Quick Settings tiles and front light
+- Quick Settings tiles are now explicitly labelled **Floating E-ink Center** and
+  **Clear Ghosting** (the former opens the floating E-ink Center panel; the
+  latter runs the clean full-screen GC16 refresh).
+- The Quick Settings **brightness slider now controls the front light**: dragging
+  it sets both LM3630A channels (matching the slider position, live while
+  dragging); HiBreakParts' `FrontLightController` also follows
+  `Settings.System.SCREEN_BRIGHTNESS` changes made from Settings or elsewhere.
+- Added separate **Cold** and **Warm** front-light sliders below the brightness
+  slider in Quick Settings, synced with the floating E-ink Center and HiBreak
+  settings. The save/restore/ramp path is unchanged.
+- The Cold & Warm tile remains available for its dialog and readout.
+
 ### Sleep screen photo
 - **Custom sleep photos now appear**: HiBreakParts **Show custom photo**
   (`hibreak_sleep_photo=1`) imported and stored images, but SystemUI's
@@ -91,7 +104,9 @@ Slot `_b` LineageOS 23.2 (Android 16) device build for the Bigme HiBreak S BW
 - `debug.sf.eink_motion.reading_bars=0`
 - Panel `anti_alias` debugfs: `1 0` (default)
 - `/system_ext/priv-app/HiBreakParts/HiBreakParts.apk` SHA-256:
-  `302543ca7181abe4c0d60af233f43819dad912dc102315122f1b1b60d1fe4d29`
+  `36dbc221728f743ce7c3e5155ef3c6e8ae507adc1b5374f6d68c070462629b6d`
+- `/system_ext/priv-app/SystemUI/SystemUI.apk` SHA-256:
+  `dfb8678bed5df1a4d58f5424e5d03b308be9bc48b0710dc91f82a6d83489ddc9`
 - `/system/lib64/libhwui.so` SHA-256:
   `dd7b05625b039dc55e2b1e244781895f52e70571fc824d97f5e62291f025f6c9`
 - `/system/bin/surfaceflinger` SHA-256:
@@ -107,6 +122,10 @@ Slot `_b` LineageOS 23.2 (Android 16) device build for the Bigme HiBreak S BW
   outside-tap dismissal, text-only AA without the e-ink render pass, and custom
   sleep photos on both automatic sleep and power-button sleep (with the photo
   carousel and Polaroid footer).
+- Verified the Quick Settings brightness slider drives both front-light
+  channels, the separate Cold/Warm sliders move each channel independently, and
+  both stay in sync over reboot; verified the Floating E-ink Center tile opens
+  the panel and the Clear Ghosting tile runs the clean GC16 refresh.
 - `vbmeta_system.img` was regenerated from the exact current `system.img`,
   `system_ext.img` and `product-gapps.img` footers using the test key;
   `boot-recovery.img` and `vbmeta-flags3.img` remain the v1.0.0 recovery chain
@@ -127,7 +146,7 @@ Manual fastbootd commands:
 ```sh
 fastboot resize-logical-partition system_b      1077108736
 fastboot flash system_b      system.img
-fastboot resize-logical-partition system_ext_b 525946880
+fastboot resize-logical-partition system_ext_b 525983744
 fastboot flash system_ext_b  system_ext.img
 fastboot resize-logical-partition product_b    1623306240
 fastboot flash product_b     product-gapps.img
