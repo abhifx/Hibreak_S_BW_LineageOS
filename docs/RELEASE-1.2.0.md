@@ -7,12 +7,12 @@ Slot `_b` LineageOS 23.2 (Android 16) device build for the Bigme HiBreak S BW
 
 | Asset | Size (bytes) | SHA-256 |
 |---|---:|---|
-| `system.img` | 1,077,108,736 | `94b989c8f3d61b416c7cef1df5393c95ebb1632c24ba26ff24e5466ba156f585` |
-| `system_ext.img` | 525,983,744 | `6f53f89065635ea7070b8f1daa8a2f43ebbd89dfb28c7d4ddb0607e3c772a846` |
+| `system.img` | 1,077,112,832 | `332d456a09dff47381ca4253730612b93b3998048c1d74e31668e3b6f369b8ac` |
+| `system_ext.img` | 525,983,744 | `b83ec8dc85519c2f6fe6624ddd2145b0d33e07e770bf280ef6b9c22ffbe1a515` |
 | `product-gapps.img` | 1,623,306,240 | `92c1638ccc4b3a1d0a6395ce797f4aee7d1f948626cc80d9d7850fd91b485f7d` |
 | `boot-recovery.img` | 33,554,432 | `5054da246b4a5fa6152c4e2dcefab3e872dbd4b8e474f55fd9251f227d1f80b6` |
 | `vbmeta-flags3.img` | 2,560 | `0bedd30fa9a48ec28a189e1de1b6439e7ee1f8f45bebfed6c68afac2c07c9b30` |
-| `vbmeta_system.img` | 65,536 | `40526b3f7dabf92e41c513d73ee8e4be7103d49e27f85f5127d84009926c9f84` |
+| `vbmeta_system.img` | 65,536 | `30ae181759fe362d66f4ab68501def33a343ce7ae963b8df891a0b588dc54967` |
 
 `SHA256SUMS` contains the same hashes in `sha256sum` format.
 
@@ -101,25 +101,38 @@ Slot `_b` LineageOS 23.2 (Android 16) device build for the Bigme HiBreak S BW
     hardcoded 0.04/0.92 window; `invSpan = 1 / white16`), and `Output.cpp`
     selects the per-pixel 1-bit dither shader for all 1-bit modes including
     `0xB2` / GC16 fallbacks.
+  - **Absolute white and crisp glyph edges**: `white16_x1000=995` (0.995)
+    makes `#FEFEFE` paper white absolute white in every shader mode (kernel
+    level 240 at source 253/254) without bending linear gradients below 254;
+    the 1-bit fast shader snaps high-contrast anti-aliased edge pixels to their
+    nearer local extreme (4-neighbour, leaving smooth gradients untouched), and
+    the 16-level path uses edge-aware no-dither/trim (`edge_nodither=1`,
+    `edge_trim_x1000=200`). Text glyph anti-aliasing stays enabled
+    (`debug.hwui.eink_glyphs=4`).
   - Shipped config: `debug.sf.eink_render=3`, `gamma_x100=100`,
-    `gamma16_x100=100`, `white16_x1000=1000`, `fast_greys=0`, contour/knock/
-    edge enhancement off, HiBreakParts bleach/crush neutral (`255`/`0`).
+    `gamma16_x100=100`, `white16_x1000=995`, `fast_greys=0`,
+    `contour`/`knock` off, `edge_nodither=1`, `edge_trim_x1000=200`,
+    HiBreakParts bleach/crush neutral (`255`/`0`).
   - Verified per-mode kernel output (`save_level=2`, `index_cur`): all four
     1-bit modes (A2, Hyper, Extreme, Fast) and HD 256/Regal/Reading now track the
     0..255 bars and 0..255 / 0..64 / 192..255 / 64..192 gradients linearly
     (max error ≤1.3 levels for 1-bit dither, ≤0.2 levels for 16-level modes).
+    The whitefix vs grayfix capture comparison shows linear-fit slope changing
+    only ~0.938→0.940 (1-bit fast) / 0.941→0.946 (16-level), mean absolute
+    output difference <1 level below source 253, and `#FEFEFE` reaching the
+    maximum level.
 
 ## Verified build identity and properties
 
-- `ro.build.version.incremental` / `ro.system.build.version.incremental`:
-  `HIBREAK-LOS23.2-20261227.1`
+- `ro.build.version.incremental`: `HIBREAK-LOS23.2-20261213.9`
+- `ro.system.build.version.incremental`: `HIBREAK-LOS23.2-20261227.1`
 - `debug.sf.eink_render=3`
 - `debug.hwui.eink_glyphs=4`
 - `debug.sf.eink_enhance=100`
 - `debug.sf.eink_gamma_x100=100`, `debug.sf.eink_gamma16_x100=100`,
-  `debug.sf.eink.white16_x1000=1000`, `debug.sf.eink.fast_greys=0`
+  `debug.sf.eink.white16_x1000=995`, `debug.sf.eink.fast_greys=0`
 - `debug.sf.eink.contour=0`, `debug.sf.eink.knock=0`,
-  `debug.sf.eink.edge_nodither=0`, `debug.sf.eink.edge_trim_x1000=0`
+  `debug.sf.eink.edge_nodither=1`, `debug.sf.eink.edge_trim_x1000=200`
 - `debug.sf.eink_motion.reading_bars=0`
 - Panel `anti_alias` debugfs: `1 0` (default)
 - `/system_ext/priv-app/HiBreakParts/HiBreakParts.apk` SHA-256:
@@ -129,7 +142,7 @@ Slot `_b` LineageOS 23.2 (Android 16) device build for the Bigme HiBreak S BW
 - `/system/lib64/libhwui.so` SHA-256:
   `dd7b05625b039dc55e2b1e244781895f52e70571fc824d97f5e62291f025f6c9`
 - `/system/bin/surfaceflinger` SHA-256:
-  `9ec71540576da8d91840b337e9121fc70fba83f1088031b96542e1e401bbf808`
+  `1dbfeea3b3f195c28c755dc39b0069b8831f7ccea3c4a31929a5e9b0849fccfe`
 
 ## Verification performed
 
@@ -147,6 +160,11 @@ Slot `_b` LineageOS 23.2 (Android 16) device build for the Bigme HiBreak S BW
   channels, the separate Cold/Warm sliders move each channel independently, and
   both stay in sync over reboot; verified the Floating E-ink Center tile opens
   the panel and the Clear Ghosting tile runs the clean GC16 refresh.
+- Verified post-whitefix output on the Settings UI and the per-mode chart in all
+  7 modes; verified speed with EinkBench (`Hyper` 60.0 commits/s, 17 ms median
+  commit interval, 60 app fps; `Extreme` 25.9/s; `Fast` 8.6/s; `A2` 7.6/s;
+  `Regal` 7.6/s; HD 256/Reading continuous animation intentionally enters the
+  EinkMotion page-turn fast path).
 - `vbmeta_system.img` was regenerated from the exact current `system.img`,
   `system_ext.img` and `product-gapps.img` footers using the test key;
   `boot-recovery.img` and `vbmeta-flags3.img` remain the v1.0.0 recovery chain
@@ -165,7 +183,7 @@ IMAGES=/path/to/v1.2.0 scripts/flash-lineageos-b.sh
 Manual fastbootd commands:
 
 ```sh
-fastboot resize-logical-partition system_b      1077108736
+fastboot resize-logical-partition system_b      1077112832
 fastboot flash system_b      system.img
 fastboot resize-logical-partition system_ext_b 525983744
 fastboot flash system_ext_b  system_ext.img

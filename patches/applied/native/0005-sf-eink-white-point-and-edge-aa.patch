@@ -1,0 +1,103 @@
+diff --git a/libs/renderengine/include/renderengine/EinkSettings.h b/libs/renderengine/include/renderengine/EinkSettings.h
+index efd6945..b112bd8 100644
+--- a/libs/renderengine/include/renderengine/EinkSettings.h
++++ b/libs/renderengine/include/renderengine/EinkSettings.h
+@@ -44,9 +44,11 @@ namespace android::renderengine {
+ //   kernel's Y1 and Y4 dithers, docs/lessons-learned.md, section 7). levelMap: the panel level
+ //   for each step (4 bits per step, step k in bits 4k..4k+3): identity, except for greys in FAST,
+ //   where a map measured on the panel skips levels A2's proportional drives don't reach. white16:
+-//   upper white point (0.995 clips PAPER 0xFEFEFE to white while keeping #F5F5F5 and #EFEAE2
+-//   distinct). contour16: darkening of its 1-px light-step contour (0 = off). edgeNoDither and
+-//   edgeTrim: no dither on steep high-contrast edges, faint anti-aliasing fringes trimmed.
++//   upper white point used by all modes (0.995 clips PAPER 0xFEFEFE to absolute white while
++//   keeping #F5F5F5 and #EFEAE2 distinct, and keeps gradients linear below 254). contour16:
++//   darkening of its 1-px light-step contour (0 = off). edgeNoDither and
++//   edgeTrim: no dither and a tighter edge ramp on steep high-contrast edges (crisp text),
++//   leaving smooth gradients untouched.
+ // Tone curve: linear luma (0..1, no endpoint window); light greys from `bleach` up go to white (1 = off), greys
+ // below `crush` to black (0 = off); then to the power `gamma` (`gamma16` in mode 2): the panel's
+ // dot gain makes dithered greys darker than their share of white. invert: the frame's lightness
+diff --git a/libs/renderengine/skia/EinkShaders.h b/libs/renderengine/skia/EinkShaders.h
+index 4b5d49d..9919d61 100644
+--- a/libs/renderengine/skia/EinkShaders.h
++++ b/libs/renderengine/skia/EinkShaders.h
+@@ -49,6 +49,7 @@ inline constexpr char kEinkRenderSkSL[] = R"(
+     uniform float crush;
+     uniform float crush06;
+     uniform float gamma;
++    uniform float white;
+     uniform float strength;
+     uniform float mtone;
+     uniform float knock;
+@@ -64,7 +65,7 @@ inline constexpr char kEinkRenderSkSL[] = R"(
+         return dark ? (t > mid ? 1.0 : 0.0) : (t < mid ? 1.0 : 0.0);
+     }
+     half tone(half y) {
+-        half t = saturate(y);
++        half t = saturate(y / white);
+         if (bleach < 1.0) {
+             t = mix(t, 1.0, smoothstep(bleach, bleach1, y));
+         }
+@@ -170,11 +171,27 @@ inline constexpr char kEinkRenderFastSkSL[] = R"(
+     uniform float crush;
+     uniform float crush06;
+     uniform float gamma;
++    uniform float white;
+     uniform half3 lumaW;
+     uniform half lumaB;
++    half luma(float2 p) {
++        return dot(img.eval(p).rgb, lumaW) + lumaB;
++    }
+     half4 main(float2 xy) {
+-        half y = dot(img.eval(xy).rgb, lumaW) + lumaB;
+-        half t = saturate(y);
++        half y = luma(xy);
++        // Snap anti-aliased pixels on high-contrast edges (text, icons) to the
++        // nearer local extreme, so they do not turn into dither speckle in 1-bit
++        // modes. Smooth gradients have a tiny 4-neighbour spread and are untouched.
++        half lo = min(y, min(min(luma(xy + float2(-1.0, 0.0)), luma(xy + float2(1.0, 0.0))),
++                             min(luma(xy + float2(0.0, -1.0)), luma(xy + float2(0.0, 1.0)))));
++        half hi = max(y, max(max(luma(xy + float2(-1.0, 0.0)), luma(xy + float2(1.0, 0.0))),
++                             max(luma(xy + float2(0.0, -1.0)), luma(xy + float2(0.0, 1.0)))));
++        half spread = hi - lo;
++        if (spread > 0.35) {
++            half mid = 0.5 * (lo + hi);
++            y = mix(y, y < mid ? lo : hi, smoothstep(0.35, 0.60, spread));
++        }
++        half t = saturate(y / white);
+         if (bleach < 1.0) {
+             t = mix(t, 1.0, smoothstep(bleach, bleach1, y));
+         }
+diff --git a/libs/renderengine/skia/SkiaRenderEngine.cpp b/libs/renderengine/skia/SkiaRenderEngine.cpp
+index 143fc44..57a27b6 100644
+--- a/libs/renderengine/skia/SkiaRenderEngine.cpp
++++ b/libs/renderengine/skia/SkiaRenderEngine.cpp
+@@ -879,6 +879,7 @@ bool SkiaRenderEngine::drawEinkRender(const DisplaySettings& display,
+         builder.uniform("crush") = e.crush;
+         builder.uniform("crush06") = e.crush * 0.6f;
+         builder.uniform("gamma") = std::max(e.gamma, 0.1f);
++        builder.uniform("white") = std::max(0.5f, std::min(1.f, e.white16));
+     } else {
+         const float ms = std::max(e.minSpread, 0.001f);
+         const float ms06 = ms * 0.6f;
+@@ -904,6 +905,7 @@ bool SkiaRenderEngine::drawEinkRender(const DisplaySettings& display,
+         builder.uniform("crush") = e.crush;
+         builder.uniform("crush06") = e.crush * 0.6f;
+         builder.uniform("gamma") = std::max(e.gamma, 0.1f);
++        builder.uniform("white") = std::max(0.5f, std::min(1.f, e.white16));
+         builder.uniform("strength") = std::min(e.strength, 1.f);
+         builder.uniform("mtone") = e.minTone;
+         builder.uniform("knock") = e.knock ? 1.f : 0.f;
+diff --git a/services/surfaceflinger/CompositionEngine/src/Output.cpp b/services/surfaceflinger/CompositionEngine/src/Output.cpp
+index e6d29a7..b672d72 100644
+--- a/services/surfaceflinger/CompositionEngine/src/Output.cpp
++++ b/services/surfaceflinger/CompositionEngine/src/Output.cpp
+@@ -1632,7 +1632,7 @@ EinkTunables loadEinkTunables() {
+             std::max(0.5f, std::min(1.f, einkProp("debug.sf.eink.white16_x1000", 995u, 1000.f)));
+     p.edgeNoDither = base::GetBoolProperty("debug.sf.eink.edge_nodither", true);
+     p.edgeTrim =
+-            std::max(0.f, std::min(0.45f, einkProp("debug.sf.eink.edge_trim_x1000", 80u, 1000.f)));
++            std::max(0.f, std::min(0.45f, einkProp("debug.sf.eink.edge_trim_x1000", 200u, 1000.f)));
+     p.minTone = einkProp("debug.sf.eink.mintone_x1000", 1000u, 1000.f);
+     p.knock = base::GetBoolProperty("debug.sf.eink.knock", true);
+     // HiBreakParts' contrast for the 1-bit pass: light greys from `bleach` up become white

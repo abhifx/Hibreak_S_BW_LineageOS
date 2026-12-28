@@ -18,7 +18,7 @@ Raw flashable images are attached to the
 
 | Asset | Size (bytes) | What |
 |---|---:|---|
-| `system.img` | 1,077,108,736 | LineageOS 23.2 system (e-ink SF/HWUI, text-only AA, boot fixes) |
+| `system.img` | 1,077,112,832 | LineageOS 23.2 system (e-ink SF/HWUI, text-only AA, absolute-white fix, boot fixes) |
 | `system_ext.img` | 525,983,744 | LineageOS system_ext + HiBreakParts (Note 3 E-ink Center) + gray_helper |
 | `product-gapps.img` | 1,623,306,240 | Product partition with minimal GApps + Noto Sans VF fonts |
 | `boot-recovery.img` | 33,554,432 | Known-good recovery-as-boot image (Lineage recovery + fastbootd + adbd) |
@@ -40,13 +40,15 @@ and `device/bigme/hibreak/tools/ims/extract-ims.py`).
 - **E-ink SurfaceFlinger + HWUI**: HiBreak Pro `EinkMotion` port, forced GPU
   client composition + client-target damage, cached client-target allocation for
   the vendor CPU copy (`GRALLOC_USAGE_SW_READ_OFTEN`), pure linear tone + dither
-  render pass (no contour/knock/edge enhancement), crisp text.
+  render pass (no contour/knock; edge-aware anti-aliasing keeps glyphs crisp),
+  crisp text.
 - **Refresh tuning**: `debug.sf.eink_render=3` runs the SF render pass as a pure
   linear tone + dither pass (`gamma_x100=100`, `gamma16_x100=100`,
-  `white16_x1000=1000`, `fast_greys=0`, contour/knock/edge enhancement off),
-  fixing the vendor/kernel 1-bit S-curve that crushed shadows below ~43 and
-  highlights above ~222; `debug.hwui.eink_glyphs=4` (text-only grid-fitted
-  anti-aliased glyphs), motion profile with 300 ms settle repaint.
+  `white16_x1000=995`, `fast_greys=0`, contour/knock off, `edge_nodither=1`,
+  `edge_trim_x1000=200`), fixing the vendor/kernel 1-bit S-curve that crushed
+  shadows below ~43 and highlights above ~222 and making `#FEFEFE` paper white
+  truly white without bending gradients; `debug.hwui.eink_glyphs=4` (text-only
+  grid-fitted anti-aliased glyphs), motion profile with 300 ms settle repaint.
 - **Sleep/wake**: `debug.sf.eink_sleep.wake_mode=4` (GC16 first frame after
   wake), `debug.sf.eink_sleep.mode=0xb1` (16-grey sleep screen), no swipe/PIN
   keyguard; hardware double-tap wake persists across reboot. Custom sleep photos
@@ -66,8 +68,9 @@ and `device/bigme/hibreak/tools/ims/extract-ims.py`).
   global mode, `reading` (0xB0) per-app support, every mode staying active even
   with the status bar visible, text-only anti-aliasing, custom sleep-screen
   photos shown on automatic sleep and power-button sleep, Quick Settings
-  front-light sliders/tiles, and linear per-mode grayscale/gradient rendering
-  (no black-end/white-end crush).
+  front-light sliders/tiles, linear per-mode grayscale/gradient rendering
+  (no black-end/white-end crush), and absolute `#FEFEFE` white with crisp
+  anti-aliased text edges in both 1-bit and 16-level modes.
 - **Recovery-as-boot**: Lineage recovery + fastbootd + adbd in `boot-recovery.img`.
 - **Telephony/IMS**: MediaTek IMS / VoLTE, BTA Bluetooth audio module.
 
@@ -87,7 +90,7 @@ IMAGES=/path/to/release scripts/flash-lineageos-b.sh
 or manually:
 
 ```sh
-fastboot resize-logical-partition system_b      1077108736
+fastboot resize-logical-partition system_b      1077112832
 fastboot flash system_b      system.img
 fastboot resize-logical-partition system_ext_b 525983744
 fastboot flash system_ext_b  system_ext.img
@@ -151,8 +154,8 @@ for the device sources. On a Linux build host with the LineageOS tree synced:
    `device/bigme/hibreak/tools/ims/extract-ims.py --stock <stock-system_ext> --vendor <tree>/vendor/bigme/hibreak`.
 4. Apply the HBP patch series (`scripts/apply-hbp-native.sh`, `scripts/apply-hbp-base.sh`)
    and the project patches under `patches/applied/` (accepted native patches are
-   `patches/applied/native/0001-*` and `0002-*`; the declined settle-repaint retry
-   patch is deliberately absent).
+   `patches/applied/native/0001-*` through `0005-*`; the declined settle-repaint
+   retry patch is deliberately absent).
 5. Sync device sources with `TREE=<tree> scripts/sync-device-tree.sh`, then build
    `systemimage systemextimage` with `TREE=<tree> scripts/build-rom-all.sh`.
 

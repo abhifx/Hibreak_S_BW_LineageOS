@@ -53,19 +53,22 @@ on boot
     setprop debug.sf.predict_hwc_composition_strategy 0
     setprop debug.sf.eink.gamma_x100 100
     setprop debug.sf.eink.gamma16_x100 100
-    setprop debug.sf.eink.white16_x1000 1000
+    # 0.995 clips PAPER (#FEFEFE) to absolute white in every shader mode while
+    # keeping the gradient linear below 254.
+    setprop debug.sf.eink.white16_x1000 995
     setprop debug.sf.eink_motion.end_ms 300
     setprop vendor.xrz.hibreak_eink_bleach 255
     setprop vendor.xrz.hibreak_eink_crush 0
-    # Pure linear tone + dither pass, no contour/knock/edge enhancement.
-    # render 3 turns the pass on; 1-bit modes use the fast linear shader, and
-    # 16-level modes use gamma16=100, white16=1000.
+    # Pure linear tone + dither pass, no contour/knock enhancement.
+    # render 3 turns the pass on; 1-bit modes use the fast linear shader with
+    # edge snapping, and 16-level modes use gamma16=100, white16=995 and
+    # edge-aware no-dither/trim so AA glyph edges stay crisp.
     setprop debug.sf.eink_render 3
     setprop debug.sf.eink.fast_greys 0
     setprop debug.sf.eink.contour 0
     setprop debug.sf.eink.knock 0
-    setprop debug.sf.eink.edge_nodither 0
-    setprop debug.sf.eink.edge_trim_x1000 0
+    setprop debug.sf.eink.edge_nodither 1
+    setprop debug.sf.eink.edge_trim_x1000 200
     # Settle tuning: return to the resting mode soon after motion (the default
     # 700 ms delays the HD repaint) and repaint after a shorter clean hold.
     setprop debug.sf.eink_motion.end_ms 300

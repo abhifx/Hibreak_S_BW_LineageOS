@@ -40,7 +40,7 @@ until fastboot getvar is-userspace >/dev/null 2>&1; do sleep 1; done
 }
 
 fastboot --set-active="$SLOT" || true
-fastboot resize-logical-partition "system_$SLOT"     1077108736
+fastboot resize-logical-partition "system_$SLOT"     1077112832
 fastboot flash "system_$SLOT" "$IMAGES/system.img"
 fastboot resize-logical-partition "system_ext_$SLOT" 525983744
 fastboot flash "system_ext_$SLOT" "$IMAGES/system_ext.img"
