@@ -82,6 +82,9 @@ debug.sf.eink.gamma_x100=200
 debug.sf.eink.gamma16_x100=180
 debug.sf.eink.fast_full=2
 debug.sf.eink_kernel_dither=1
+# Do not swap page modes (HD 256 0xB1, Reading 0xB0) to the 1-bit FAST bars
+# mode when a status bar is visible; keep the per-app/per-mode choice intact.
+debug.sf.eink_motion.reading_bars=0
 
 # VoLTE: MediaTek modems set up the IMS PDN only for DATA_PROFILE_IMS (2).
 ro.telephony.ims_apn_profile_id=2
