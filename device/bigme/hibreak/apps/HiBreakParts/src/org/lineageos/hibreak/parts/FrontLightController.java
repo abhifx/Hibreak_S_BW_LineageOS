@@ -4,6 +4,7 @@
 package org.lineageos.hibreak.parts;
 
 import android.content.BroadcastReceiver;
+import android.content.ContentResolver;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
@@ -68,6 +69,7 @@ class FrontLightController implements DisplayManager.DisplayListener, SensorEven
     private int mLastWarm = -1;
     private int mLastUserCold = -1;
     private int mLastUserWarm = -1;
+    private int mLastScreenBrightness = -1;
 
     private int mTargetCold = 0;
     private int mTargetWarm = 0;
@@ -117,7 +119,46 @@ class FrontLightController implements DisplayManager.DisplayListener, SensorEven
         mContext.getContentResolver().registerContentObserver(
                 Settings.System.getUriFor(Settings.System.SCREEN_BRIGHTNESS_MODE), false,
                 observer);
+        // The Quick Settings / Settings brightness slider drives both front light channels;
+        // the separate Cold and Warm sliders trim each channel afterwards.
+        mLastScreenBrightness = readScreenBrightness();
+        mContext.getContentResolver().registerContentObserver(
+                Settings.System.getUriFor(Settings.System.SCREEN_BRIGHTNESS), false,
+                new ContentObserver(mHandler) {
+                    @Override
+                    public void onChange(boolean selfChange) {
+                        onScreenBrightnessChanged();
+                    }
+                });
         update();
+    }
+
+    private int readScreenBrightness() {
+        return Settings.System.getInt(mContext.getContentResolver(),
+                Settings.System.SCREEN_BRIGHTNESS, 0);
+    }
+
+    private void onScreenBrightnessChanged() {
+        int value = readScreenBrightness();
+        if (value == mLastScreenBrightness) return;
+        mLastScreenBrightness = value;
+        int pct = screenBrightnessPercent(value);
+        ContentResolver cr = mContext.getContentResolver();
+        if (pct > 0 && Settings.System.getInt(cr, Keys.FRONTLIGHT_ENABLED, 1) == 0) {
+            Settings.System.putInt(cr, Keys.FRONTLIGHT_ENABLED, 1);
+        }
+        Settings.System.putInt(cr, Keys.FRONTLIGHT_COLD, pct);
+        Settings.System.putInt(cr, Keys.FRONTLIGHT_WARM, pct);
+    }
+
+    /** Hybrid Log Gamma slider position of SCREEN_BRIGHTNESS (0..255), in percent. */
+    private static int screenBrightnessPercent(int value) {
+        if (value <= 0) return 0;
+        float normalized = Math.min(1f, value / 255f) * 12f;
+        float gamma = normalized <= 1f
+                ? (float) Math.sqrt(normalized) * 0.5f
+                : (float) (0.17883277 * Math.log(normalized - 0.28466892) + 0.55991073);
+        return Math.max(0, Math.min(100, Math.round(gamma * 100f)));
     }
 
     @Override

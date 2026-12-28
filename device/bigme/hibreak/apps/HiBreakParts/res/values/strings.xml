@@ -4,8 +4,9 @@
     <string name="settings_title">E-ink &amp; front light</string>
     <string name="settings_summary">E-ink Center, dual light, sleep photo, 3-way side key</string>
 
-    <string name="tile_eink_center">E-ink Center</string>
-    <string name="tile_refresh">Refresh screen</string>
+    <string name="tile_eink_center">Floating E-ink Center</string>
+    <string name="tile_eink_center_subtitle">Tap: open floating panel</string>
+    <string name="tile_refresh">Clear Ghosting</string>
     <string name="tile_mode">Reading mode</string>
     <string name="tile_warmth">Cold &amp; warm</string>
     <string name="warmth_value">%1$d%% warm</string>
@@ -169,7 +170,7 @@
 
     <string name="cat_frontlight">Front light</string>
     <string name="frontlight_enabled">Front light</string>
-    <string name="frontlight_enabled_summary">Also adjustable from the Cold &amp; Warm bars in Quick Settings</string>
+    <string name="frontlight_enabled_summary">Also adjustable from the brightness and Cold/Warm sliders in Quick Settings</string>
     <string name="frontlight_cold">Cold light</string>
     <string name="frontlight_warm">Warm light</string>
     <string name="frontlight_warmth">Warmth</string>

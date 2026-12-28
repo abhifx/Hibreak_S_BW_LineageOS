@@ -64,10 +64,9 @@ public class EinkCenterTile extends TileService {
     private void refresh() {
         Tile tile = getQsTile();
         if (tile == null) return;
-        boolean reading = Eink.getProfile(getContentResolver()) == Eink.PROFILE_READING;
+        tile.setLabel(getString(R.string.tile_eink_center));
         tile.setState(Tile.STATE_ACTIVE);
-        tile.setSubtitle(getString(reading
-                ? R.string.profile_reading_short : R.string.profile_default_short));
+        tile.setSubtitle(getString(R.string.tile_eink_center_subtitle));
         tile.updateTile();
     }
 }

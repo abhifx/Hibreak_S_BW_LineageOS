@@ -24,6 +24,7 @@ public class EinkRefreshTile extends TileService {
     public void onStartListening() {
         Tile tile = getQsTile();
         if (tile == null) return;
+        tile.setLabel(getString(R.string.tile_refresh));
         tile.setState(Tile.STATE_INACTIVE);
         tile.updateTile();
     }

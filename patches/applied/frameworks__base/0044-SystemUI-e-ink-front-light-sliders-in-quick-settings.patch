@@ -1,0 +1,314 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: hibreak <hibreak@localhost>
+Date: Mon, 28 Dec 2026 08:20:00 +0530
+Subject: [PATCH] SystemUI: e-ink front light sliders in Quick Settings
+
+The Quick Settings brightness slider previously changed only Android's unused
+display brightness. It now drives the HiBreak front light: dragging it writes
+both LM3630A channel trims to the same Hibreak front-light percentage (matched
+to the slider position, and live while dragging), while HiBreakParts'
+FrontLightController follows Settings.System.SCREEN_BRIGHTNESS for changes
+made from Settings or elsewhere.
+
+Below the brightness slider, add separate Cold and Warm sliders for the two
+LM3630A channels (hibreak_frontlight_cold / hibreak_frontlight_warm, 0..100),
+with e-ink track outlines and their percentage readout. Both stay in sync with
+the floating E-ink Center and the HiBreak settings sliders.
+---
+ frameworks/base/packages/SystemUI/src/com/android/systemui/brightness/ui/compose/BrightnessSlider.kt | 236 +++++++++++++++++----
+ 1 file changed, 196 insertions(+), 40 deletions(-)
+
+diff --git a/packages/SystemUI/src/com/android/systemui/brightness/ui/compose/BrightnessSlider.kt b/packages/SystemUI/src/com/android/systemui/brightness/ui/compose/BrightnessSlider.kt
+index 99ef675fc..9af2dc76c 100644
+--- a/packages/SystemUI/src/com/android/systemui/brightness/ui/compose/BrightnessSlider.kt
++++ b/packages/SystemUI/src/com/android/systemui/brightness/ui/compose/BrightnessSlider.kt
+@@ -20,6 +20,7 @@ import android.content.ContentResolver
+ import android.content.Context
+ import android.database.ContentObserver
+ import android.os.UserHandle
++import android.provider.Settings
+ import android.view.HapticFeedbackConstants
+ import android.view.MotionEvent
+ import androidx.annotation.VisibleForTesting
+@@ -36,6 +37,7 @@ import androidx.compose.foundation.gestures.Orientation
+ import androidx.compose.foundation.interaction.DragInteraction
+ import androidx.compose.foundation.interaction.MutableInteractionSource
+ import androidx.compose.foundation.layout.Box
++import androidx.compose.foundation.layout.Column
+ import androidx.compose.foundation.layout.Row
+ import androidx.compose.foundation.layout.Spacer
+ import androidx.compose.foundation.layout.fillMaxWidth
+@@ -52,6 +54,7 @@ import androidx.compose.material3.MaterialTheme
+ import androidx.compose.material3.Slider
+ import androidx.compose.material3.SliderColors
+ import androidx.compose.material3.SliderDefaults
++import androidx.compose.material3.Text
+ import androidx.compose.runtime.Composable
+ import androidx.compose.runtime.DisposableEffect
+ import androidx.compose.runtime.LaunchedEffect
+@@ -128,6 +131,7 @@ import com.android.systemui.lifecycle.rememberViewModel
+ import com.android.systemui.qs.ui.compose.borderOnFocus
+ import com.android.systemui.res.R
+ import com.android.systemui.utils.PolicyRestriction
++import kotlin.math.roundToInt
+ import lineageos.providers.LineageSettings
+ import platform.test.motion.compose.values.MotionTestValueKey
+ import platform.test.motion.compose.values.motionTestValues
+@@ -528,58 +532,205 @@ fun BrightnessSliderContainer(
+             if (dragging) containerColors.mirrorColor else containerColors.idleColor
+         )
+ 
+-    Box(
++    val minGamma = viewModel.minBrightness.value
++    val maxGamma = viewModel.maxBrightness.value.coerceAtLeast(minGamma + 1)
++    val updateFrontLightForGamma: (Int) -> Unit = { gammaValue ->
++        val pct =
++            ((gammaValue - minGamma) * 100f / (maxGamma - minGamma))
++                .roundToInt()
++                .coerceIn(0, 100)
++        val cr = context.contentResolver
++        if (pct > 0 && readEinkSetting(cr, EINK_FRONTLIGHT_ENABLED, 1) == 0) {
++            writeEinkSetting(cr, EINK_FRONTLIGHT_ENABLED, 1)
++        }
++        writeEinkSetting(cr, EINK_FRONTLIGHT_COLD, pct)
++        writeEinkSetting(cr, EINK_FRONTLIGHT_WARM, pct)
++    }
++
++    Column(
+         modifier =
+             modifier
+-                .padding(vertical = { SliderBackgroundFrameSize.height.roundToPx() })
+                 .fillMaxWidth()
+                 .sysuiResTag("brightness_slider")
+     ) {
+-        BrightnessSlider(
+-            gammaValue = gamma,
+-            valueRange = viewModel.minBrightness.value..viewModel.maxBrightness.value,
+-            autoMode = autoMode,
+-            iconResProvider = BrightnessSliderViewModel::getIconForPercentage,
+-            imageLoader = viewModel::loadImage,
+-            restriction = restriction,
+-            onRestrictedClick = viewModel::showPolicyRestrictionDialog,
+-            onDrag = {
+-                viewModel.setIsDragging(true)
+-                dragging = true
+-                coroutineScope.launch { viewModel.onDrag(Drag.Dragging(GammaBrightness(it))) }
+-            },
+-            onStop = {
+-                viewModel.setIsDragging(false)
+-                dragging = false
+-                coroutineScope.launch { viewModel.onDrag(Drag.Stopped(GammaBrightness(it))) }
+-            },
+-            onIconClick = { viewModel.onIconClick() },
++        Box(
+             modifier =
+-                Modifier.borderOnFocus(
+-                        color = MaterialTheme.colorScheme.secondary,
+-                        cornerSize = CornerSize(SliderTrackRoundedCorner),
+-                    )
+-                    .then(if (viewModel.showMirror) Modifier.drawInOverlay() else Modifier)
+-                    .sliderBackground(containerColor)
++                Modifier
++                    .padding(vertical = { SliderBackgroundFrameSize.height.roundToPx() })
+                     .fillMaxWidth()
+-                    .pointerInteropFilter {
+-                        if (
+-                            it.actionMasked == MotionEvent.ACTION_UP ||
+-                                it.actionMasked == MotionEvent.ACTION_CANCEL
+-                        ) {
+-                            viewModel.emitBrightnessTouchForFalsing()
+-                        }
+-                        false
+-                    },
+-            hapticsViewModelFactory = viewModel.hapticsViewModelFactory,
+-            overriddenByAppState = overriddenByAppState,
+-            showToast = {
+-                viewModel.showToast(context, R.string.quick_settings_brightness_unable_adjust_msg)
++        ) {
++            BrightnessSlider(
++                gammaValue = gamma,
++                valueRange = viewModel.minBrightness.value..viewModel.maxBrightness.value,
++                autoMode = autoMode,
++                iconResProvider = BrightnessSliderViewModel::getIconForPercentage,
++                imageLoader = viewModel::loadImage,
++                restriction = restriction,
++                onRestrictedClick = viewModel::showPolicyRestrictionDialog,
++                onDrag = {
++                    viewModel.setIsDragging(true)
++                    dragging = true
++                    updateFrontLightForGamma(it)
++                    coroutineScope.launch { viewModel.onDrag(Drag.Dragging(GammaBrightness(it))) }
++                },
++                onStop = {
++                    viewModel.setIsDragging(false)
++                    dragging = false
++                    updateFrontLightForGamma(it)
++                    coroutineScope.launch { viewModel.onDrag(Drag.Stopped(GammaBrightness(it))) }
++                },
++                onIconClick = { viewModel.onIconClick() },
++                modifier =
++                    Modifier.borderOnFocus(
++                            color = MaterialTheme.colorScheme.secondary,
++                            cornerSize = CornerSize(SliderTrackRoundedCorner),
++                        )
++                        .then(if (viewModel.showMirror) Modifier.drawInOverlay() else Modifier)
++                        .sliderBackground(containerColor)
++                        .fillMaxWidth()
++                        .pointerInteropFilter {
++                            if (
++                                it.actionMasked == MotionEvent.ACTION_UP ||
++                                    it.actionMasked == MotionEvent.ACTION_CANCEL
++                            ) {
++                                viewModel.emitBrightnessTouchForFalsing()
++                            }
++                            false
++                        },
++                hapticsViewModelFactory = viewModel.hapticsViewModelFactory,
++                overriddenByAppState = overriddenByAppState,
++                showToast = {
++                    viewModel.showToast(
++                        context,
++                        R.string.quick_settings_brightness_unable_adjust_msg,
++                    )
++                },
++            )
++        }
++        // E-ink front light: Branding brightness slider sets both channels; Cold/Warm trim each.
++        EinkFrontLightSliderRow("Cold", EINK_FRONTLIGHT_COLD, containerColors)
++        Spacer(modifier = Modifier.height(4.dp))
++        EinkFrontLightSliderRow("Warm", EINK_FRONTLIGHT_WARM, containerColors)
++    }
++}
++
++/**
++ * E-ink: one of the two LM3630A front light channels, stored as
++ * hibreak_frontlight_cold / hibreak_frontlight_warm (0..100) and applied by HiBreakParts'
++ * FrontLightController.
++ */
++@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
++@Composable
++private fun EinkFrontLightSliderRow(
++    label: String,
++    key: String,
++    containerColors: ContainerColors,
++) {
++    val context = LocalContext.current
++    val cr = context.contentResolver
++    var value by remember(key) { mutableIntStateOf(readEinkSetting(cr, key, 0)) }
++    DisposableEffect(key) {
++        val observer = object : ContentObserver(null) {
++            override fun onChange(selfChange: Boolean) {
++                context.mainExecutor.execute {
++                    value = readEinkSetting(cr, key, 0)
++                }
++            }
++        }
++        cr.registerContentObserver(Settings.System.getUriFor(key), false, observer)
++        onDispose { cr.unregisterContentObserver(observer) }
++    }
++    val textColor = MaterialTheme.colorScheme.onSurface
++    Row(
++        verticalAlignment = Alignment.CenterVertically,
++        modifier =
++            Modifier.padding(vertical = { 4.dp.roundToPx() })
++                .fillMaxWidth()
++                .borderOnFocus(
++                    color = MaterialTheme.colorScheme.secondary,
++                    cornerSize = CornerSize(SliderTrackRoundedCorner),
++                )
++                .sliderBackground(containerColors.idleColor)
++                .padding(horizontal = { 14.dp.roundToPx() })
++                .height(48.dp)
++                .sysuiResTag("eink_${label.lowercase()}_slider")
++    ) {
++        Text(
++            text = label,
++            style = MaterialTheme.typography.labelLarge,
++            color = textColor,
++            maxLines = 1,
++            softWrap = false,
++            modifier = Modifier.width(58.dp),
++        )
++        Slider(
++            value = value.toFloat(),
++            valueRange = 0f..100f,
++            colors = colors(),
++            onValueChange = { raw ->
++                val next = raw.roundToInt().coerceIn(0, 100)
++                if (next != value) {
++                    value = next
++                    if (next > 0 && readEinkSetting(cr, EINK_FRONTLIGHT_ENABLED, 1) == 0) {
++                        writeEinkSetting(cr, EINK_FRONTLIGHT_ENABLED, 1)
++                    }
++                    writeEinkSetting(cr, key, next)
++                }
++            },
++            track = { sliderState ->
++                SliderDefaults.Track(
++                    sliderState = sliderState,
++                    modifier =
++                        Modifier.height(TrackHeight)
++                            .drawWithContent {
++                                drawContent()
++                                if (EINK_SLIDER_OUTLINE) {
++                                    val stroke = EinkSliderOutlineWidth.toPx()
++                                    drawRoundRect(
++                                        color = textColor,
++                                        topLeft = Offset(stroke / 2, stroke / 2),
++                                        size = Size(size.width - stroke, size.height - stroke),
++                                        cornerRadius =
++                                            CornerRadius(SliderTrackRoundedCorner.toPx()),
++                                        style = Stroke(stroke),
++                                    )
++                                }
++                            },
++                    trackCornerSize = SliderTrackRoundedCorner,
++                    trackInsideCornerSize = 2.dp,
++                    drawStopIndicator = null,
++                    thumbTrackGapSize = ThumbTrackGapSize,
++                    colors = colors(),
++                )
+             },
++            modifier = Modifier.weight(1f).sysuiResTag("slider"),
++        )
++        Text(
++            text = "$value%",
++            style = MaterialTheme.typography.labelMedium,
++            color = textColor,
++            maxLines = 1,
++            softWrap = false,
++            modifier = Modifier.width(46.dp),
+         )
+     }
+ }
+ 
++private fun readEinkSetting(cr: ContentResolver, key: String, def: Int): Int =
++    try {
++        Settings.System.getIntForUser(cr, key, def, UserHandle.USER_SYSTEM)
++    } catch (_: Throwable) {
++        def
++    }
++
++private fun writeEinkSetting(cr: ContentResolver, key: String, value: Int) {
++    try {
++        Settings.System.putIntForUser(cr, key, value, UserHandle.USER_SYSTEM)
++    } catch (_: Throwable) {
++        // HiBreakParts retries its own settings; the slider still moves locally.
++    }
++}
++
+ data class ContainerColors(val idleColor: Color, val mirrorColor: Color) {
+     companion object {
+         fun singleColor(color: Color) = ContainerColors(color, color)
+@@ -632,6 +783,11 @@ private val EINK_SLIDER_OUTLINE: Boolean =
+     android.os.SystemProperties.getBoolean("debug.sysui.eink_palette", false)
+ private val EinkSliderOutlineWidth = 2.dp
+ 
++// E-ink front light settings shared with HiBreakParts' FrontLightController.
++private const val EINK_FRONTLIGHT_COLD = "hibreak_frontlight_cold"
++private const val EINK_FRONTLIGHT_WARM = "hibreak_frontlight_warm"
++private const val EINK_FRONTLIGHT_ENABLED = "hibreak_frontlight_enabled"
++
+ @VisibleForTesting
+ object BrightnessSliderMotionTestKeys {
+     val AnimatingIcon = MotionTestValueKey<Boolean>("animatingIcon")
