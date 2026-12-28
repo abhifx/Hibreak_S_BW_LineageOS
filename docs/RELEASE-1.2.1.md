@@ -1,4 +1,4 @@
-# Release v1.2.0 — 2026-12-28
+# Release v1.2.1 — 2026-12-28
 
 Slot `_b` LineageOS 23.2 (Android 16) device build for the Bigme HiBreak S BW
 (MT6765 / Helio P35, 720×1440 mono e-ink), with minimal GApps in `/product`.
@@ -177,7 +177,7 @@ See the main [README](../README.md#recovery--reflash) and
 
 ```sh
 adb reboot fastboot
-IMAGES=/path/to/v1.2.0 scripts/flash-lineageos-b.sh
+IMAGES=/path/to/v1.2.1 scripts/flash-lineageos-b.sh
 ```
 
 Manual fastbootd commands:

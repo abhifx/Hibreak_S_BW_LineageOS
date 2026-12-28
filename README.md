@@ -6,14 +6,14 @@ stock vendor partition, stock kernel/dtb/dtbo in the boot image, its own product
 config, AVB test-key chain, e-ink SurfaceFlinger/HWUI changes, HiBreakParts
 settings app, and recovery-as-boot with fastbootd.
 
-**Status: v1.2.0 build 2026-12-28, flashed and booting on the HiBreak S.** The phone
-runs this image set on slot `_b` (see [docs/RELEASE-1.2.0.md](docs/RELEASE-1.2.0.md)
+**Status: v1.2.1 build 2026-12-28, flashed and booting on the HiBreak S.** The phone
+runs this image set on slot `_b` (see [docs/RELEASE-1.2.1.md](docs/RELEASE-1.2.1.md)
 for verified hashes, changes since v1.0.0 and flashing notes).
 
 ## Release assets
 
 Raw flashable images are attached to the
-[v1.2.0 GitHub Release](https://github.com/abhifx/Hibreak_S_BW_LineageOS/releases/tag/v1.2.0)
+[v1.2.1 GitHub Release](https://github.com/abhifx/Hibreak_S_BW_LineageOS/releases/tag/v1.2.1)
 (not committed to git; each asset is under 2 GiB):
 
 | Asset | Size (bytes) | What |
@@ -23,7 +23,7 @@ Raw flashable images are attached to the
 | `product-gapps.img` | 1,623,306,240 | Product partition with minimal GApps + Noto Sans VF fonts |
 | `boot-recovery.img` | 33,554,432 | Known-good recovery-as-boot image (Lineage recovery + fastbootd + adbd) |
 | `vbmeta-flags3.img` | 2,560 | AVB test-key vbmeta, flags=3 (verification disabled, matches test-key chain) |
-| `vbmeta_system.img` | 65,536 | AVB descriptor signed for the exact v1.2.0 system/system_ext/product |
+| `vbmeta_system.img` | 65,536 | AVB descriptor signed for the exact v1.2.1 system/system_ext/product |
 | `SHA256SUMS` | — | SHA-256 of every asset |
 
 The older [v1.0.0 release](https://github.com/abhifx/Hibreak_S_BW_LineageOS/releases/tag/v1.0.0)
@@ -62,7 +62,7 @@ and `device/bigme/hibreak/tools/ims/extract-ims.py`).
   screen quick controls (toggle/add images/preview), full-screen outside-tap
   dismiss, Full refresh every N, side-key/gesture settings; **minimal GApps**
   (Play Store / GMS) in `product`.
-- **v1.2.0 fixes**: SurfaceFlinger null-scheduler hotplug guard, root adbd
+- **v1.2.1 fixes**: SurfaceFlinger null-scheduler hotplug guard, root adbd
   permissive `su` policy, volume-rocker side-key filtering, clean GC16 full
   refresh for long press and Clear Ghosting, per-app speed modes overriding the
   global mode, `reading` (0xB0) per-app support, every mode staying active even
