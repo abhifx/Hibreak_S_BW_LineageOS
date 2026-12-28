@@ -74,12 +74,23 @@ debug.eink.no_ripple=1
 debug.hwui.eink_no_shadow=1
 debug.eink.touch_boost_ms=250
 debug.sf.eink_enhance=100
-# 2 = the enhancement pass: continuous grey out, the vendor does the single
-# 16-level dither. 3 would quantize to 16 levels here and the vendor quantizes
-# again (measured: bands crushed to 51 with render=3, all visible with 2).
-debug.sf.eink_render=2
-debug.sf.eink.gamma_x100=200
-debug.sf.eink.gamma16_x100=180
+# 3 = the e-ink render pass is ON, used here only as a pure linear tone + dither
+# pass. With the pass off (render<=2) the vendor/kernel 1-bit path applied an
+# S-curve and clipped shadows <=~43 and highlights >=~222; the 16-level path
+# also had an offset tone window. Contour/knock/edge enhancement are disabled
+# below (and the 1-bit modes use the per-pixel fast shader) so images and text
+# are dithered, not enhanced.
+debug.sf.eink_render=3
+debug.sf.eink_gamma_x100=100
+debug.sf.eink_gamma16_x100=100
+debug.sf.eink.white16_x1000=1000
+# Use the 1-bit linear dither shader for fast/A2/Extreme/Hyper (overrides
+# HiBreakParts' vendor.xrz.hibreak_fast_greys=1 nonlinear 16-level fast-gray map).
+debug.sf.eink.fast_greys=0
+debug.sf.eink.contour=0
+debug.sf.eink.knock=0
+debug.sf.eink.edge_nodither=0
+debug.sf.eink.edge_trim_x1000=0
 debug.sf.eink.fast_full=2
 debug.sf.eink_kernel_dither=1
 # Do not swap page modes (HD 256 0xB1, Reading 0xB0) to the 1-bit FAST bars

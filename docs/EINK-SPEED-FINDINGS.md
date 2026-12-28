@@ -118,7 +118,7 @@ default 0/1000 = unchanged; `DisplaySettings::einkOutLo/Hi`, applied in the
 Practical split: HD 256 (or CLEAN) for images and reading, the fast modes for
 UI and motion.
 
-## Final display setting: the enhancement pass, not the 16-level pass
+## Final display setting (2026-12-16; superseded 2026-12-28 — see below)
 
 The 16-level pass (`eink_render=3`) quantizes to 16 levels inside SurfaceFlinger and
 the vendor quantizes again; the band tests showed that as crushed low bands no matter

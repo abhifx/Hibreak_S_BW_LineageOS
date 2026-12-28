@@ -1,0 +1,99 @@
+diff --git a/libs/renderengine/skia/EinkShaders.h b/libs/renderengine/skia/EinkShaders.h
+index a66658c..4b5d49d 100644
+--- a/libs/renderengine/skia/EinkShaders.h
++++ b/libs/renderengine/skia/EinkShaders.h
+@@ -64,7 +64,7 @@ inline constexpr char kEinkRenderSkSL[] = R"(
+         return dark ? (t > mid ? 1.0 : 0.0) : (t < mid ? 1.0 : 0.0);
+     }
+     half tone(half y) {
+-        half t = saturate((y - 0.04) / 0.92);
++        half t = saturate(y);
+         if (bleach < 1.0) {
+             t = mix(t, 1.0, smoothstep(bleach, bleach1, y));
+         }
+@@ -174,7 +174,7 @@ inline constexpr char kEinkRenderFastSkSL[] = R"(
+     uniform half lumaB;
+     half4 main(float2 xy) {
+         half y = dot(img.eval(xy).rgb, lumaW) + lumaB;
+-        half t = saturate((y - 0.04) / 0.92);
++        half t = saturate(y);
+         if (bleach < 1.0) {
+             t = mix(t, 1.0, smoothstep(bleach, bleach1, y));
+         }
+@@ -218,7 +218,7 @@ inline constexpr char kEinkRenderHdSkSL[] = R"(
+     }
+     half4 main(float2 xy) {
+         half l = luma(xy);
+-        half t = saturate((l - 0.04) * invSpan);
++        half t = saturate(l * invSpan);
+         // Pure black and white (~85% of a page, including EinkPalette.PAPER 0xFEFEFE) skip
+         // neighbor reads, noise fetch, pow, and LUT lookup entirely.
+         if (t <= 0.0) return half4(pv0.x, pv0.x, pv0.x, 1.0);
+@@ -248,7 +248,7 @@ inline constexpr char kEinkRenderHdSkSL[] = R"(
+                         half u = (l - lo) / spread;
+                         half uTrim = saturate((u - edgeTrim) * edgeTrimInv);
+                         half lClean = mix(l, lo + uTrim * spread, s);
+-                        t = saturate((lClean - 0.04) * invSpan);
++                        t = saturate(lClean * invSpan);
+                         if (t <= 0.0) return half4(pv0.x, pv0.x, pv0.x, 1.0);
+                         if (t >= 1.0 && !wantContour) return half4(pv3.w, pv3.w, pv3.w, 1.0);
+                     }
+diff --git a/libs/renderengine/skia/SkiaRenderEngine.cpp b/libs/renderengine/skia/SkiaRenderEngine.cpp
+index fcb0f76..143fc44 100644
+--- a/libs/renderengine/skia/SkiaRenderEngine.cpp
++++ b/libs/renderengine/skia/SkiaRenderEngine.cpp
+@@ -849,7 +849,7 @@ bool SkiaRenderEngine::drawEinkRender(const DisplaySettings& display,
+     if (e.mode >= 2) {
+         const float white16 = std::max(0.5f, std::min(1.f, e.white16));
+         builder.uniform("gamma16") = std::max(e.gamma16, 0.1f);
+-        builder.uniform("invSpan") = 1.f / std::max(white16 - 0.04f, 0.1f);
++        builder.uniform("invSpan") = 1.f / std::max(white16, 0.1f);
+         builder.uniform("c0") = e.contour0;
+         builder.uniform("cmax") = e.contourMax;
+         builder.uniform("clight") = e.contourLight;
+--- a/libs/renderengine/include/renderengine/EinkSettings.h
++++ b/libs/renderengine/include/renderengine/EinkSettings.h
+@@ -47,7 +47,7 @@
+ //   upper white point (0.995 clips PAPER 0xFEFEFE to white while keeping #F5F5F5 and #EFEAE2
+ //   distinct). contour16: darkening of its 1-px light-step contour (0 = off). edgeNoDither and
+ //   edgeTrim: no dither on steep high-contrast edges, faint anti-aliasing fringes trimmed.
+-// Tone curve: (luma - 0.04) / 0.92; light greys from `bleach` up go to white (1 = off), greys
++// Tone curve: linear luma (0..1, no endpoint window); light greys from `bleach` up go to white (1 = off), greys
+ // below `crush` to black (0 = off); then to the power `gamma` (`gamma16` in mode 2): the panel's
+ // dot gain makes dithered greys darker than their share of white. invert: the frame's lightness
+ // is inverted first (per app, for apps that are always dark).
+--- a/services/surfaceflinger/CompositionEngine/src/Output.cpp
++++ b/services/surfaceflinger/CompositionEngine/src/Output.cpp
+@@ -1760,7 +1760,7 @@
+         // would become partial drives and grey residue) the cheap one; the grey modes
+         // (HD, GL16) 16 levels. CLEAN/GC16 (0xb0/0x04) inherits g_last_dither_type below.
+         switch (effectiveMode) {
+-            case 0xb3: case 0x10: case 0x11: case 0xb7:
++            case 0xb3: case 0x10: case 0x11: case 0xb7: case 0xb2:
+             {
+                 // FAST is the scrolling mode and the typing mode (the whole time the keyboard
+                 // is up). Without greys, scrolling gets the cheap version (tone and dither only:
+@@ -1796,7 +1796,7 @@
+                 s.mode = 2;
+                 break;
+             default:
+-                s.mode = 0;
++                s.mode = 1;
+         }
+         s.invert = sInvert;
+     }
+@@ -1811,12 +1811,12 @@
+             // A GC16 the kernel leaves alone gets the 16-level version, the same as HD: Reading's
+             // pages, smooth text also after a swipe or a reader's menu. Before 2026-12-02 every
+             // page after a swipe went out in 1 bit (jagged text) until an HD update came by chance.
+-            s.mode = (!t.kernelDither || (!composer1Bit && !sKernel1Bit)) ? 2 : 0;
++            s.mode = (!t.kernelDither || (!composer1Bit && !sKernel1Bit)) ? 2 : 1;
+         } else if (t.kernelDither && composer1Bit && sClean1BitUntil != 0 &&
+                    now < sClean1BitUntil) {
+             // Keep frames arriving during HWC's 120 ms GC16 batching window 1-bit so they cannot
+             // replace the 1-bit frame while HWC still commits mode=4, dither=3.
+-            s.mode = 0;
++            s.mode = 1;
+         }
+     }
+     // Only a picture the composer commits reaches the kernel: not while the panel is held, and

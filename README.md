@@ -39,13 +39,14 @@ and `device/bigme/hibreak/tools/ims/extract-ims.py`).
   partition kept byte-identical; SELinux enforcing; unlocked test-key AVB chain.
 - **E-ink SurfaceFlinger + HWUI**: HiBreak Pro `EinkMotion` port, forced GPU
   client composition + client-target damage, cached client-target allocation for
-  the vendor CPU copy (`GRALLOC_USAGE_SW_READ_OFTEN`), 16-level output window in
-  the render engine, crisp text.
-- **Refresh tuning**: `debug.sf.eink_render=2` (the legacy enhancement pass is
-  off; `eink_render=3` was A/B tested and rejected because it hurt image
-  rendering), `debug.hwui.eink_glyphs=4` (text-only grid-fitted anti-aliased
-  glyphs), `debug.sf.eink.gamma16_x100=180`, motion profile with 300 ms settle
-  repaint.
+  the vendor CPU copy (`GRALLOC_USAGE_SW_READ_OFTEN`), pure linear tone + dither
+  render pass (no contour/knock/edge enhancement), crisp text.
+- **Refresh tuning**: `debug.sf.eink_render=3` runs the SF render pass as a pure
+  linear tone + dither pass (`gamma_x100=100`, `gamma16_x100=100`,
+  `white16_x1000=1000`, `fast_greys=0`, contour/knock/edge enhancement off),
+  fixing the vendor/kernel 1-bit S-curve that crushed shadows below ~43 and
+  highlights above ~222; `debug.hwui.eink_glyphs=4` (text-only grid-fitted
+  anti-aliased glyphs), motion profile with 300 ms settle repaint.
 - **Sleep/wake**: `debug.sf.eink_sleep.wake_mode=4` (GC16 first frame after
   wake), `debug.sf.eink_sleep.mode=0xb1` (16-grey sleep screen), no swipe/PIN
   keyguard; hardware double-tap wake persists across reboot. Custom sleep photos
@@ -64,8 +65,9 @@ and `device/bigme/hibreak/tools/ims/extract-ims.py`).
   refresh for long press and Clear Ghosting, per-app speed modes overriding the
   global mode, `reading` (0xB0) per-app support, every mode staying active even
   with the status bar visible, text-only anti-aliasing, custom sleep-screen
-  photos shown on automatic sleep and power-button sleep, and Quick Settings
-  front-light sliders/tiles.
+  photos shown on automatic sleep and power-button sleep, Quick Settings
+  front-light sliders/tiles, and linear per-mode grayscale/gradient rendering
+  (no black-end/white-end crush).
 - **Recovery-as-boot**: Lineage recovery + fastbootd + adbd in `boot-recovery.img`.
 - **Telephony/IMS**: MediaTek IMS / VoLTE, BTA Bluetooth audio module.
 

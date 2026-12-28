@@ -7,12 +7,12 @@ Slot `_b` LineageOS 23.2 (Android 16) device build for the Bigme HiBreak S BW
 
 | Asset | Size (bytes) | SHA-256 |
 |---|---:|---|
-| `system.img` | 1,077,108,736 | `01705556a32583be02370b273482d3b105093ad8889ba9c5a2a97bbb2bee874f` |
-| `system_ext.img` | 525,983,744 | `8eb65b5684f81d38fa0ed89e621cc56817b9b24b89aed866437aff40f0ee0119` |
+| `system.img` | 1,077,108,736 | `94b989c8f3d61b416c7cef1df5393c95ebb1632c24ba26ff24e5466ba156f585` |
+| `system_ext.img` | 525,983,744 | `6f53f89065635ea7070b8f1daa8a2f43ebbd89dfb28c7d4ddb0607e3c772a846` |
 | `product-gapps.img` | 1,623,306,240 | `92c1638ccc4b3a1d0a6395ce797f4aee7d1f948626cc80d9d7850fd91b485f7d` |
 | `boot-recovery.img` | 33,554,432 | `5054da246b4a5fa6152c4e2dcefab3e872dbd4b8e474f55fd9251f227d1f80b6` |
 | `vbmeta-flags3.img` | 2,560 | `0bedd30fa9a48ec28a189e1de1b6439e7ee1f8f45bebfed6c68afac2c07c9b30` |
-| `vbmeta_system.img` | 65,536 | `6e3c949a1d27cfc53755c268265933dcd9851bf7fadd02b24eeeea363e000258` |
+| `vbmeta_system.img` | 65,536 | `40526b3f7dabf92e41c513d73ee8e4be7103d49e27f85f5127d84009926c9f84` |
 
 `SHA256SUMS` contains the same hashes in `sha256sum` format.
 
@@ -86,21 +86,40 @@ Slot `_b` LineageOS 23.2 (Android 16) device build for the Bigme HiBreak S BW
 - Verified on both automatic screen timeout and power-button sleep; the carousel
   advances images on each sleep as configured.
 
-### Text rendering
+### Text rendering and grayscale
 - **Text-only anti-aliasing**: `debug.hwui.eink_glyphs=4` uses HWUI grid-fitted
   anti-aliased glyphs (`4b1602f`).
-- The full text-enhancement attempt was reverted (`3210088`): the SurfaceFlinger
-  e-ink render pass stays off (`debug.sf.eink_render=2`) and the panel
-  `anti_alias` debugfs knob stays at its default, so images and other rendering
-  are unchanged.
+- The full text-enhancement attempt was reverted (`3210088`): contour, knock
+  and edge enhancement stay disabled and the panel `anti_alias` debugfs knob
+  stays at its default.
+- **Grayscale / gradient crush fixed**: with the SF render pass off
+  (`debug.sf.eink_render=2`), the vendor/kernel 1-bit path applied an S-curve
+  (`out ≈ 1.315·in − 45.4`) that crushed inputs ≤~43 to black and inputs
+  ≥~222 to white in A2/Hyper/Extreme/Fast, while 16-level modes used an offset
+  `(luma − 0.04) / 0.92` tone window.
+  - The shaders now use linear luma over the full 0..1 range (removed the
+    hardcoded 0.04/0.92 window; `invSpan = 1 / white16`), and `Output.cpp`
+    selects the per-pixel 1-bit dither shader for all 1-bit modes including
+    `0xB2` / GC16 fallbacks.
+  - Shipped config: `debug.sf.eink_render=3`, `gamma_x100=100`,
+    `gamma16_x100=100`, `white16_x1000=1000`, `fast_greys=0`, contour/knock/
+    edge enhancement off, HiBreakParts bleach/crush neutral (`255`/`0`).
+  - Verified per-mode kernel output (`save_level=2`, `index_cur`): all four
+    1-bit modes (A2, Hyper, Extreme, Fast) and HD 256/Regal/Reading now track the
+    0..255 bars and 0..255 / 0..64 / 192..255 / 64..192 gradients linearly
+    (max error ≤1.3 levels for 1-bit dither, ≤0.2 levels for 16-level modes).
 
 ## Verified build identity and properties
 
 - `ro.build.version.incremental` / `ro.system.build.version.incremental`:
   `HIBREAK-LOS23.2-20261227.1`
-- `debug.sf.eink_render=2`
+- `debug.sf.eink_render=3`
 - `debug.hwui.eink_glyphs=4`
 - `debug.sf.eink_enhance=100`
+- `debug.sf.eink_gamma_x100=100`, `debug.sf.eink_gamma16_x100=100`,
+  `debug.sf.eink.white16_x1000=1000`, `debug.sf.eink.fast_greys=0`
+- `debug.sf.eink.contour=0`, `debug.sf.eink.knock=0`,
+  `debug.sf.eink.edge_nodither=0`, `debug.sf.eink.edge_trim_x1000=0`
 - `debug.sf.eink_motion.reading_bars=0`
 - Panel `anti_alias` debugfs: `1 0` (default)
 - `/system_ext/priv-app/HiBreakParts/HiBreakParts.apk` SHA-256:
@@ -110,7 +129,7 @@ Slot `_b` LineageOS 23.2 (Android 16) device build for the Bigme HiBreak S BW
 - `/system/lib64/libhwui.so` SHA-256:
   `dd7b05625b039dc55e2b1e244781895f52e70571fc824d97f5e62291f025f6c9`
 - `/system/bin/surfaceflinger` SHA-256:
-  `242365a5980a56921f038515be46736abcfab2ce6b83431e3e2c6447ffe3e33c`
+  `9ec71540576da8d91840b337e9121fc70fba83f1088031b96542e1e401bbf808`
 
 ## Verification performed
 
@@ -119,9 +138,11 @@ Slot `_b` LineageOS 23.2 (Android 16) device build for the Bigme HiBreak S BW
   `sys.boot_completed=1` with SurfaceFlinger and system_server stable.
 - Verified per-app speed overrides, Reading mode, Use default, volume slider
   sync, clean-frequency property update, Add images opening the SAF picker,
-  outside-tap dismissal, text-only AA without the e-ink render pass, and custom
-  sleep photos on both automatic sleep and power-button sleep (with the photo
-  carousel and Polaroid footer).
+  outside-tap dismissal, text-only AA, and custom sleep photos on both automatic
+  sleep and power-button sleep (with the photo carousel and Polaroid footer).
+- Verified grayscale/gradient rendering across all 7 speed modes on a 16-bar +
+  0..255 / shadows / highlights / mid-tone test chart: no black-end or white-end
+  crush, linear mid-tone response in every mode.
 - Verified the Quick Settings brightness slider drives both front-light
   channels, the separate Cold/Warm sliders move each channel independently, and
   both stay in sync over reboot; verified the Floating E-ink Center tile opens
