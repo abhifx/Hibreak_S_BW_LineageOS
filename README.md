@@ -57,7 +57,8 @@ and `device/bigme/hibreak/tools/ims/extract-ims.py`).
 - **v1.2.0 fixes**: SurfaceFlinger null-scheduler hotplug guard, root adbd
   permissive `su` policy, volume-rocker side-key filtering, clean GC16 full
   refresh for long press and Clear Ghosting, per-app speed modes overriding the
-  global mode, `reading` (0xB0) per-app support, and text-only anti-aliasing.
+  global mode, `reading` (0xB0) per-app support, every mode staying active even
+  with the status bar visible, and text-only anti-aliasing.
 - **Recovery-as-boot**: Lineage recovery + fastbootd + adbd in `boot-recovery.img`.
 - **Telephony/IMS**: MediaTek IMS / VoLTE, BTA Bluetooth audio module.
 

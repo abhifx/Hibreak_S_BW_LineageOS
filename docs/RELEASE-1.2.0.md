@@ -7,12 +7,12 @@ Slot `_b` LineageOS 23.2 (Android 16) device build for the Bigme HiBreak S BW
 
 | Asset | Size (bytes) | SHA-256 |
 |---|---:|---|
-| `system.img` | 1,077,108,736 | `28a9696815547b421547d950902569c6f0bac8e0473516312dc9317ef966164e` |
+| `system.img` | 1,077,108,736 | `01705556a32583be02370b273482d3b105093ad8889ba9c5a2a97bbb2bee874f` |
 | `system_ext.img` | 525,922,304 | `ca296922adbba47b93f1e40217646e1d8c6cb6b48dc7d2240997b3360bd86907` |
 | `product-gapps.img` | 1,623,306,240 | `92c1638ccc4b3a1d0a6395ce797f4aee7d1f948626cc80d9d7850fd91b485f7d` |
 | `boot-recovery.img` | 33,554,432 | `5054da246b4a5fa6152c4e2dcefab3e872dbd4b8e474f55fd9251f227d1f80b6` |
 | `vbmeta-flags3.img` | 2,560 | `0bedd30fa9a48ec28a189e1de1b6439e7ee1f8f45bebfed6c68afac2c07c9b30` |
-| `vbmeta_system.img` | 65,536 | `ec36402eaab22fc1d839b1618515f76e36c1f794af792fbb958aa0c3355ac661` |
+| `vbmeta_system.img` | 65,536 | `7f1265a69e9441a7d699dd8aba7e38b3450843d41ec887b3e850a61119ea903e` |
 
 `SHA256SUMS` contains the same hashes in `sha256sum` format.
 
@@ -46,6 +46,10 @@ Slot `_b` LineageOS 23.2 (Android 16) device build for the Bigme HiBreak S BW
   per-app overrides take effect.
 - Added `reading` (`0xB0`) as a per-app speed mode; `app.mihon=reading` works.
 - Fixed mode labels (Default profile is Extreme/0xB3, not Fast/0xB2).
+- Disabled EinkMotion's `readingBars` override (`debug.sf.eink_motion.reading_bars=0`),
+  which was silently swapping HD 256 (0xB1) and Reading (0xB0) to the 1-bit
+  barsMode (0xB3 = Extreme) whenever a status bar was visible; every per-app
+  refresh mode now remains in effect on the launcher and normal apps.
 - Added **Media Volume** slider (`STREAM_MUSIC`), synced with volume changes.
 - Added **Sleep screen** quick controls: `Sleep screen: ON/OFF`, `Add images`,
   `Preview sleep`, and image-count/on-off status line.
@@ -68,6 +72,7 @@ Slot `_b` LineageOS 23.2 (Android 16) device build for the Bigme HiBreak S BW
 - `debug.sf.eink_render=2`
 - `debug.hwui.eink_glyphs=4`
 - `debug.sf.eink_enhance=100`
+- `debug.sf.eink_motion.reading_bars=0`
 - Panel `anti_alias` debugfs: `1 0` (default)
 - `/system_ext/priv-app/HiBreakParts/HiBreakParts.apk` SHA-256:
   `2d9f21131d43c8bfe49caa22c672bebd09d0dd4a71c97977899775c1957605a3`
