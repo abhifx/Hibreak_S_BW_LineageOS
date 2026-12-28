@@ -8,11 +8,11 @@ Slot `_b` LineageOS 23.2 (Android 16) device build for the Bigme HiBreak S BW
 | Asset | Size (bytes) | SHA-256 |
 |---|---:|---|
 | `system.img` | 1,077,108,736 | `01705556a32583be02370b273482d3b105093ad8889ba9c5a2a97bbb2bee874f` |
-| `system_ext.img` | 525,922,304 | `ca296922adbba47b93f1e40217646e1d8c6cb6b48dc7d2240997b3360bd86907` |
+| `system_ext.img` | 525,946,880 | `e57e1a54de35c32bc8fd97adca6bde2ab3d27301327ea686c646514c84def314` |
 | `product-gapps.img` | 1,623,306,240 | `92c1638ccc4b3a1d0a6395ce797f4aee7d1f948626cc80d9d7850fd91b485f7d` |
 | `boot-recovery.img` | 33,554,432 | `5054da246b4a5fa6152c4e2dcefab3e872dbd4b8e474f55fd9251f227d1f80b6` |
 | `vbmeta-flags3.img` | 2,560 | `0bedd30fa9a48ec28a189e1de1b6439e7ee1f8f45bebfed6c68afac2c07c9b30` |
-| `vbmeta_system.img` | 65,536 | `7f1265a69e9441a7d699dd8aba7e38b3450843d41ec887b3e850a61119ea903e` |
+| `vbmeta_system.img` | 65,536 | `d53e8a90700e7385a1df3e4ef05fad3f1296e9d6098c2aeabfc9ad63431b63be` |
 
 `SHA256SUMS` contains the same hashes in `sha256sum` format.
 
@@ -57,6 +57,22 @@ Slot `_b` LineageOS 23.2 (Android 16) device build for the Bigme HiBreak S BW
   passing the tap to the app underneath.
 - Exposed **Full refresh every N** (`vendor.xrz.clean_frequency`).
 
+### Sleep screen photo
+- **Custom sleep photos now appear**: HiBreakParts **Show custom photo**
+  (`hibreak_sleep_photo=1`) imported and stored images, but SystemUI's
+  `EinkSleepScreen` never loaded them, so both automatic sleep and the
+  power-button sleep screen kept showing only the clock.
+- `EinkSleepScreen` now loads the active image from
+  `content://org.lineageos.hibreak.parts.sleepphoto/current` off the main
+  thread when `hibreak_sleep_photo` or `hibreak_sleep_photo_ver` changes and
+  draws the Polaroid layout (photo frame + clock, date, weather, battery, next
+  event and notification icons). Until it loads, the clock is shown.
+- HiBreakParts writes `persist.vendor.xrz.hibreak_sleep_style=polaroid` while a
+  photo is active (and `clock` otherwise), so EinkMotion uses the HD 16-grey
+  one-shot going to sleep and a clean GC16 wake after a photo.
+- Verified on both automatic screen timeout and power-button sleep; the carousel
+  advances images on each sleep as configured.
+
 ### Text rendering
 - **Text-only anti-aliasing**: `debug.hwui.eink_glyphs=4` uses HWUI grid-fitted
   anti-aliased glyphs (`4b1602f`).
@@ -75,7 +91,7 @@ Slot `_b` LineageOS 23.2 (Android 16) device build for the Bigme HiBreak S BW
 - `debug.sf.eink_motion.reading_bars=0`
 - Panel `anti_alias` debugfs: `1 0` (default)
 - `/system_ext/priv-app/HiBreakParts/HiBreakParts.apk` SHA-256:
-  `2d9f21131d43c8bfe49caa22c672bebd09d0dd4a71c97977899775c1957605a3`
+  `302543ca7181abe4c0d60af233f43819dad912dc102315122f1b1b60d1fe4d29`
 - `/system/lib64/libhwui.so` SHA-256:
   `dd7b05625b039dc55e2b1e244781895f52e70571fc824d97f5e62291f025f6c9`
 - `/system/bin/surfaceflinger` SHA-256:
@@ -88,7 +104,9 @@ Slot `_b` LineageOS 23.2 (Android 16) device build for the Bigme HiBreak S BW
   `sys.boot_completed=1` with SurfaceFlinger and system_server stable.
 - Verified per-app speed overrides, Reading mode, Use default, volume slider
   sync, clean-frequency property update, Add images opening the SAF picker,
-  outside-tap dismissal, and text-only AA without the e-ink render pass.
+  outside-tap dismissal, text-only AA without the e-ink render pass, and custom
+  sleep photos on both automatic sleep and power-button sleep (with the photo
+  carousel and Polaroid footer).
 - `vbmeta_system.img` was regenerated from the exact current `system.img`,
   `system_ext.img` and `product-gapps.img` footers using the test key;
   `boot-recovery.img` and `vbmeta-flags3.img` remain the v1.0.0 recovery chain
@@ -109,7 +127,7 @@ Manual fastbootd commands:
 ```sh
 fastboot resize-logical-partition system_b      1077108736
 fastboot flash system_b      system.img
-fastboot resize-logical-partition system_ext_b 525922304
+fastboot resize-logical-partition system_ext_b 525946880
 fastboot flash system_ext_b  system_ext.img
 fastboot resize-logical-partition product_b    1623306240
 fastboot flash product_b     product-gapps.img
