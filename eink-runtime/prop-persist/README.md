@@ -30,7 +30,7 @@ committed here. The overlays are described in `../hwc-fs16/README.md` and
    `0xb0` 300 ms after motion stops), `frames=2`, `end_ms=300`,
    `clean_hold_ms=300`, `reading_bars=0`, `debug.hwui.eink_glyphs=0`, then runs
    `early-props.sh` (the same motion props plus `hibreak_motion_fast=1`,
-   `hibreak_ime_fast=1`) and launches `post-props.sh` in the `su` domain.
+   `hibreak_ime_fast=0`) and launches `post-props.sh` in the `su` domain.
 2. **Post-boot (`sys.boot_completed=1`):** `post-props.sh`:
    - verifies the three payload hashes and bind-mounts them over
      `/system/bin/surfaceflinger`, `/vendor/lib64/hw/hwcomposer.mt6765.so` and
@@ -59,11 +59,20 @@ committed here. The overlays are described in `../hwc-fs16/README.md` and
      the FocalTech double-tap gesture, starts `gamma-watch.sh`, and triggers one
      forced GC16 clean frame (`force_global_refresh_mode=4` + SF transaction
      1004) to clear boot ghosting;
+   - keeps `vendor.xrz.hibreak_ime_fast=0` (stale SF IME-visible state otherwise
+     holds EinkMotion in Hyper 183 on static text fields; fixed in source too);
    - sets `persist.vendor.debug.hwc.log=I` (verbose smoothing logs are only for
      auditing and add overhead).
 3. **`gamma-watch.sh`** (0.5 s loop) keeps `gamma16_x100` mode-aware and guards
-   `hibreak_eink_bleach=235`, `white16_x1000=985`, `kernel_dither=0` against
-   resets.
+   `hibreak_eink_bleach=235`, `white16_x1000=985`, `kernel_dither=0`,
+   `hibreak_ime_fast=0` against resets. Once the settings provider answers it
+   sets `hibreak_home_refresh=0` (the current HiBreakParts APK's home
+   `fullRefresh()` can capture the transient Hyper 183 fast mode as `prevMode`
+   and restore it as the resting mode; fixed in source). It also detects a
+   static poisoned Hyper 183 (no touch, no kernel `update image` for >1.2 s),
+   resolves the current app's logical mode (same priority as `EinkPolicy`) and
+   forces a golden GC16 repaint; repairs are logged in
+   `/data/local/eink_persist/gamma-watch.log`.
 4. `hbdebug.sh.patched` keeps the service alive so the watcher stays in its
    cgroup for the whole uptime.
 

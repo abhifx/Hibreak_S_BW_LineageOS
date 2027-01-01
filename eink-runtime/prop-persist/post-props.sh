@@ -100,7 +100,15 @@ setprop debug.sf.eink_motion.end_ms 300
 setprop debug.sf.eink_motion.clean_hold_ms 300
 setprop debug.sf.eink_motion.reading_bars 0
 setprop vendor.xrz.hibreak_motion_fast 1
-setprop vendor.xrz.hibreak_ime_fast 1
+# Keep IME-driven fast mode off: a stale SF "IME visible" after the keyboard hides
+# leaves EinkMotion held in Hyper 183 (1-bit speckles). Active touch/motion frames
+# still switch to Hyper dynamically and settle back to the golden mode.
+setprop vendor.xrz.hibreak_ime_fast 0
+
+# Current HiBreakParts APK's home fullRefresh() can capture EinkMotion's transient
+# Hyper 183 as prevMode and restore it as the resting mode (stuck 1-bit speckles).
+# gamma-watch disables hibreak_home_refresh once the settings provider is ready and
+# repairs any poisoned 183 (the settings service may not be up yet here at boot).
 
 # Reduce verbose HWC log overhead during video / fast scrolling
 setprop persist.vendor.debug.hwc.log I
@@ -175,6 +183,9 @@ setprop vendor.xrz.force_global_refresh_mode -1
 sleep 1
 setprop vendor.xrz.global_refresh_mode 2147483825
 sleep 1
+# Re-assert IME fast off after HiBreakParts restarts and writes its fixed settings
+# (gamma-watch also enforces this continuously).
+setprop vendor.xrz.hibreak_ime_fast 0
 
 echo "mounted_all=$mounted_all sf_pid=$(pidof surfaceflinger) hwc_pid=$(pidof android.hardware.graphics.composer@2.1-service)"
 echo "hwc_sha=$(sha256sum /vendor/lib64/hw/hwcomposer.mt6765.so | awk '{print $1}')"
@@ -182,6 +193,6 @@ echo "lib_sha=$(sha256sum /vendor/lib64/libimage_process.so | awk '{print $1}')"
 echo "sf_sha=$(sha256sum /system/bin/surfaceflinger | awk '{print $1}')"
 echo "kd=$(getprop debug.sf.eink_kernel_dither) gd=$(cat /sys/kernel/debug/eink_debug/global_dither 2>/dev/null) ac=$(getprop vendor.xrz.auto_clean_enabled) ca2=$(cat /sys/kernel/debug/eink_debug/clean_a2 2>/dev/null) smooth=$(getprop vendor.xrz.hwc.image_smoothing_suppoort)"
 echo "aa=$(cat /sys/kernel/debug/eink_debug/anti_alias 2>/dev/null) fts_bm=$(cat /sys/devices/platform/11007000.i2c0/i2c-0/0-0038/fts_gesture_bm 2>/dev/null) fts_mode=$(cat /sys/devices/platform/11007000.i2c0/i2c-0/0-0038/fts_gesture_mode 2>/dev/null | head -n1)"
-echo "hwc_log=$(getprop persist.vendor.debug.hwc.log) mode=$(getprop vendor.xrz.global_refresh_mode)"
+echo "hwc_log=$(getprop persist.vendor.debug.hwc.log) mode=$(getprop vendor.xrz.global_refresh_mode) ime_fast=$(getprop vendor.xrz.hibreak_ime_fast)"
 echo "audio_acf=$(sha256sum /data/vendor/audiohal/audio_param/PlaybackACF_AudioParam.xml 2>/dev/null | awk '{print $1}')"
 echo "=== post-props done ==="

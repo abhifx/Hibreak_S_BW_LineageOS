@@ -238,6 +238,9 @@ class EinkPolicy {
         // HD 256 is the 16-level grey mode; its apparent 256 levels come from the vendor
         // composer's dither, which the other modes do not want (the SF pass already dithers).
         String dither = Eink.isHd256(value) ? "1" : "0";
+        // Remember the logical target for fullRefresh(); the live property may be EinkMotion's
+        // transient Hyper 183 while a scroll or page turn is moving.
+        Eink.setRestoreState(value, dither);
         boolean valueChanged = !value.equals(mAppliedValue);
         boolean invertChanged = mAppliedValue == null || invert != mAppliedInvert;
         boolean ditherChanged = !dither.equals(mAppliedDither);

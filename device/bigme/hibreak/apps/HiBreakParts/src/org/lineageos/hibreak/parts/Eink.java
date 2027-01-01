@@ -33,6 +33,16 @@ final class Eink {
      *  moves, and while the keyboard is up. Always on (Reading scrolls and types in FAST). */
     static final String PROP_MOTION_FAST = "vendor.xrz.hibreak_motion_fast";
     static final String PROP_IME_FAST = "vendor.xrz.hibreak_ime_fast";
+    // Disabled by default (see applyFixedSettings): SurfaceFlinger can keep reporting the IME
+    // visible after the keyboard hides, which left EinkMotion held in Hyper 183.
+    private static volatile String sRestoreMode;
+    private static volatile String sRestoreDither;
+
+    /** The logical mode/dither EinkPolicy applied, independent of EinkMotion's fast-mode transient. */
+    static void setRestoreState(String mode, String dither) {
+        sRestoreMode = mode;
+        sRestoreDither = dither;
+    }
     /** Read by SurfaceFlinger's render pass (frameworks/native 0019 + 0022): FAST (A2) draws
      *  16 greys instead of black and white dots (including while typing); the panel drives them
      *  in 35 ms passes. Always on: it is what makes Default look good. */
@@ -280,12 +290,21 @@ final class Eink {
     static void fullRefresh() {
         if (!sRefreshing.compareAndSet(false, true)) return;
         new Thread(() -> {
-            final String prevMode = SystemProperties.get(PROP_GLOBAL_MODE, "179");
-            final String prevDither = SystemProperties.get(PROP_DITHER, "0");
+            // Restore the logical mode from EinkPolicy, not the live property: EinkMotion
+            // switches it to Hyper 183 while a page turn or scroll is moving, and restoring
+            // that transient would leave the panel stuck in 1-bit Hyper after this refresh.
+            final String restoreMode = sRestoreMode;
+            final String restoreDither = sRestoreDither;
+            final String liveMode = SystemProperties.get(PROP_GLOBAL_MODE, "179");
+            final String liveDither = SystemProperties.get(PROP_DITHER, "0");
+            final String prevMode = restoreMode != null && !restoreMode.isEmpty()
+                    ? restoreMode : liveMode;
+            final String prevDither = restoreDither != null ? restoreDither : liveDither;
             final boolean wasHd = isHd256(prevMode);
+            final boolean liveWasHd = isHd256(liveMode);
             try {
                 // Step 1: full GC16 flash under HD256 (dither=1 / 16-level, never 1-bit dither=3).
-                if (!wasHd) {
+                if (!wasHd || !liveWasHd) {
                     SystemProperties.set(PROP_DITHER, "1");
                     SystemProperties.set(PROP_GLOBAL_MODE, SPEED_MODE_HD256_VALUE);
                 }
@@ -302,7 +321,7 @@ final class Eink {
                 } catch (InterruptedException ignored) {
                 }
                 // Step 3: restore the user's active mode and settle cleanly.
-                if (!wasHd) {
+                if (!wasHd || !liveWasHd) {
                     SystemProperties.set(PROP_DITHER, prevDither);
                     SystemProperties.set(PROP_GLOBAL_MODE, prevMode);
                     requestRepaint();
@@ -315,15 +334,17 @@ final class Eink {
 
     /**
      * Everything that used to be a switch, set the one way that works: the kernel's cleanup and
-     * anti-flicker on, FAST while the screen moves and while the keyboard is up, greys in FAST,
-     * and the 1-bit passes' black and white levels. Doesn't touch SurfaceFlinger's colour
-     * matrix, so Android's own colour transforms (colour correction, inversion) stay intact.
+     * anti-flicker on, FAST while the screen moves, greys in FAST, and the 1-bit passes' black
+     * and white levels. Doesn't touch SurfaceFlinger's colour matrix, so Android's own colour
+     * transforms (colour correction, inversion) stay intact.
+     * IME-driven fast mode is kept off: a stale "IME visible" after the keyboard hides left
+     * EinkMotion held in Hyper 183; active touch/motion frames still enter FAST by themselves.
      */
     static void applyFixedSettings() {
         SystemProperties.set(PROP_AUTO_CLEAN, "1");
         SystemProperties.set(PROP_ANTI_FLICKER, "1");
         SystemProperties.set(PROP_MOTION_FAST, "1");
-        SystemProperties.set(PROP_IME_FAST, "1");
+        SystemProperties.set(PROP_IME_FAST, "0");
         SystemProperties.set(PROP_FAST_GREYS, "1");
         SystemProperties.set(PROP_CONTRAST_BLACK, Integer.toString(CONTRAST_BLACK));
         SystemProperties.set(PROP_CONTRAST_WHITE, Integer.toString(CONTRAST_WHITE));
