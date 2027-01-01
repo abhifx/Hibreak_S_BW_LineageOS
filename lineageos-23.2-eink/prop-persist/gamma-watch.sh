@@ -121,9 +121,12 @@ apply_package() {
     if [ "$(getprop vendor.xrz.gray_256_dither)" != "$dither" ]; then
         setprop vendor.xrz.gray_256_dither "$dither"
     fi
-    log "switch pkg=$pkg mode=$cur->$want clean"
-    force_gc16_clean
-    log "clean pkg=$pkg mode=$(getprop vendor.xrz.global_refresh_mode)"
+    log "switch pkg=$pkg mode=$cur->$want"
+    # Optional: GC16 flash on app switch (can be flashy). Enable with: echo 1 > /data/local/eink_persist/switch_gc16
+    if [ -f "$STORE/switch_gc16" ]; then
+        force_gc16_clean
+        log "clean pkg=$pkg mode=$(getprop vendor.xrz.global_refresh_mode)"
+    fi
 }
 
 start_focus_watch
