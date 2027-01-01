@@ -3,7 +3,7 @@ STORE=/data/local/eink_persist
 PAY="$STORE/payloads"
 MNT="$STORE/mnt"
 exec >"$STORE/post.log" 2>&1
-echo "=== post-props (direct16+sd16_direct+fs_v3 idle) ctx=$(cat /proc/self/attr/current 2>/dev/null) uptime=$(cat /proc/uptime) ==="
+echo "=== post-props (direct16+sd16_edge16+fs_v3 idle) ctx=$(cat /proc/self/attr/current 2>/dev/null) uptime=$(cat /proc/uptime) ==="
 
 n=0
 while [ "$(getprop sys.boot_completed)" != "1" ] && [ "$n" -lt 240 ]; do
@@ -15,10 +15,10 @@ sleep 3
 
 HWC_SRC="$PAY/hwcomposer.mt6765.direct16.so"
 LIB_SRC="$PAY/libimage_process.coldither_v3.so"
-SF_SRC="$PAY/surfaceflinger.sd16_direct.bin"
+SF_SRC="$PAY/surfaceflinger.sd16_edge16.bin"
 HWC_SHA="dccd632f680b788dd0ed784afea27f573ee20f21510352205a48017165ec003c"
 LIB_SHA="f561c4393b8193e6d8eb40b93d221e11bb94c3a7e2e0ffaf86d3b56422660b0a"
-SF_SHA="c9c47162e26829d33e4c21d504b8568cf480c4865ec22098637aa5022a7057f7"
+SF_SHA="38cab297d9f07244e517f2a19452f8ade61ebdf967e4bf5b82213460c5aec075"
 
 sha_ok() {
     [ -f "$1" ] && [ "$(sha256sum "$1" | awk '{print $1}')" = "$2" ]
@@ -131,10 +131,10 @@ setprop debug.sf.eink.fast_greys 1
 setprop debug.sf.eink.fast_full 1
 setprop debug.sf.eink_kernel_dither 0
 setprop vendor.xrz.hibreak_eink_bleach 235
-# HD 256 (0x800000B1) resting mode: direct quantized 16-level settle/idle
-# (no HWC imageSmoothing, no Floyd-Steinberg dither). EinkMotion switches to
-# Hyper (183 / 0xb7) for fast motion and back; SF's A2/Hyper shaders are also
-# quantized to the same 16 levels.
+# HD 256 (0x800000B1) resting mode: full-edge 16-level blue-noise quantizer
+# (the smearing-look SF shader; no HWC imageSmoothing/Floyd-Steinberg).
+# EinkMotion switches to Hyper (183 / 0xb7) for fast motion and back; SF's
+# A2/Hyper shaders use the same 16-level edge quantizer.
 setprop vendor.xrz.global_refresh_mode 2147483825
 
 # Speaker protection: MTK HAL PlaybackACF speaker path uses a 200 Hz 2nd-order

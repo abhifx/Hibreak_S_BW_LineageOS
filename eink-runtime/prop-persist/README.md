@@ -13,7 +13,7 @@ verifies each SHA-256 before mounting and skips the mounts on mismatch):
 
 | file | SHA-256 |
 |---|---|
-| `surfaceflinger.sd16_direct.bin` | `c9c47162e26829d33e4c21d504b8568cf480c4865ec22098637aa5022a7057f7` |
+| `surfaceflinger.sd16_edge16.bin` | `38cab297d9f07244e517f2a19452f8ade61ebdf967e4bf5b82213460c5aec075` |
 | `hwcomposer.mt6765.direct16.so` | `dccd632f680b788dd0ed784afea27f573ee20f21510352205a48017165ec003c` |
 | `libimage_process.coldither_v3.so` | `f561c4393b8193e6d8eb40b93d221e11bb94c3a7e2e0ffaf86d3b56422660b0a` |
 
@@ -78,15 +78,15 @@ committed here. The overlays are described in `../hwc-fs16/README.md` and
 
 Why these values:
 
-- **Pipeline split (direct16):** all SF e-ink shaders quantize directly to
-  the 16 panel levels (`0,17,...,255`) with no noise/edge processing. HWC
-  `direct16` bypasses `imageSmoothing` (smoothing flag 0) and passes `dither=5`
-  for `{b0,b1,b4,4}`; Hyper/A2 motion (`b7/0x11`) also uses SF's 16-level
+- **Pipeline split (edge16):** SF `sd16_edge16` runs the full-edge
+  snap/stroke-push shader with blue-noise threshold 16-level quantization in
+  all three slots (pure 16-level output `0,17,...,255`, spatially mixed by SF
+  blue-noise/edge smearing instead of hard flat banding). HWC `direct16`
+  bypasses `imageSmoothing` (smoothing flag 0) and passes `dither=5` for
+  `{b0,b1,b4,4}`; Hyper/A2 motion (`b7/0x11`) also uses the SF 16-level edge
   quantizer with HWC smoothing off. `libimage_process.coldither_v3.so` stays
-  mounted but is not invoked. Kernel `global_dither=5` keeps the exact 16
-  levels from being re-dithered. Midtones snap to the nearest level (no
-  dither/smoothing; e.g. 128->136), which is the intended A2-like 16-level
-  behavior.
+  mounted but is not invoked. Kernel `global_dither=5` keeps the 16 levels from
+  being re-dithered.
 - **`white16_x1000=985`:** measured on the HD highlight ramp: gray 252
   (`#FCFCFC`) and above clip to pure white, 251 stays FS16-dithered
   (79% 255 / 21% 238), and photo highlights below 252 keep detail. 905/910

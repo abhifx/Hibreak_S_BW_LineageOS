@@ -66,8 +66,8 @@ while true; do
     [ "$(getprop vendor.xrz.hibreak_eink_bleach)" != "235" ] && setprop vendor.xrz.hibreak_eink_bleach 235
     [ "$(getprop debug.sf.eink.white16_x1000)" != "985" ] && setprop debug.sf.eink.white16_x1000 985
     [ "$(getprop debug.sf.eink_kernel_dither)" != "0" ] && setprop debug.sf.eink_kernel_dither 0
-    # Direct 4-bit (16-level) pipeline: all SF e-ink shaders quantize to the 16
-    # panel levels with no dithering/noise, and HWC imageSmoothing is bypassed.
+    # 4-bit (16-level) full-edge pipeline: all SF e-ink shaders use the
+    # edge-aware 16-level blue-noise quantizer; HWC imageSmoothing is bypassed.
     [ "$(getprop debug.sf.eink.fast_greys)" != "1" ] && setprop debug.sf.eink.fast_greys 1
     # EinkMotion's IME-held fast state can stick at Hyper 183 after the keyboard hides.
     # Keep IME-driven fast off; touch/motion frames still enter fast dynamically.

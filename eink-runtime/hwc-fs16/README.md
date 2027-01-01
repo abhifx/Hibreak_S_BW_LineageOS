@@ -1,17 +1,17 @@
 # HiBreak S vendor-HWC error-diffusion smoothing (HiBreak Pro `imageSmoothing`, serpentine FS)
 
-> **Update 2027-01-01 (latest, direct 16-level):** SF
-> `surfaceflinger.sd16_direct.bin` (`c9c47162.`) quantizes all three e-ink
-> shaders directly to 16 levels (`0,17,...,255`, no noise/edge processing); HWC
+> **Update 2027-01-01 (latest, 16-level full-edge/blue-noise):** SF
+> `surfaceflinger.sd16_edge16.bin` (`38cab297.`) uses the full-edge
+> snap/stroke-push shader plus blue-noise threshold 16-level quantization in
+> all three slots (smearing/painting look, no hard flat banding); HWC
 > `hwcomposer.mt6765.direct16.so` (`dccd632f.`) bypasses
 > `imageSmoothing`/Floyd-Steinberg (smoothing flag forced 0) and passes
-> `dither=5`; kernel `global_dither=5` leaves the exact levels untouched.
+> `dither=5`; kernel `global_dither=5` leaves the 16-level levels untouched.
 > `libimage_process.coldither_v3.so` (`f561c439.`) remains mounted but is not
-> invoked. Static and motion frames are exact 16 levels with no dither/smoothing
-> (midtones snap to nearest level, e.g. 128->136). The previous FS16 payloads
-> (`sf16_cont_only_syncprop` + `fs16_optionA`) are archived in
-> `/data/local/eink_persist/payloads_old/`; notes below describe that earlier
-> FS16 design.
+> invoked. The earlier noise-free direct16 (`sd16_direct`, banding) and FS16
+> payloads (`sf16_cont_only_syncprop` + `fs16_optionA`) are archived in
+> `/data/local/eink_persist/payloads_old/`; notes below describe earlier
+> designs.
 > Edge-snap front ends were rejected for photo smearing; earlier toe001 wClip
 > notes below are superseded. `coldither_v3` replaces the
 > 8-strip/jitter worker with a full-frame tiled serpentine Floyd–Steinberg
