@@ -1,0 +1,53 @@
+
+    uniform shader img;
+    uniform shader noise;
+    uniform float gamma16;
+    uniform float white16;
+    uniform float c0;
+    uniform float cmax;
+    uniform float clight;
+    uniform float cdrop;
+    uniform float invert;
+
+    uniform half4 lv0;
+    uniform half4 lv1;
+    uniform half4 lv2;
+    uniform half4 lv3;
+    uniform float outLo;
+    uniform float outHi;
+    const half3 W = half3(0.299, 0.587, 0.114);
+    half luma(float2 p) {
+        half v = dot(img.eval(p).rgb, W);
+        return invert > 0.5 ? 1.0 - v : v;
+    }
+    half4 main(float2 xy) {
+        half l = luma(xy);
+        float2 tl = floor(xy * 0.015625);
+        float2 o = floor(fract(sin(float2(dot(tl, float2(12.9898,78.233)), dot(tl, float2(93.9898,67.345)))) * 43758.5453) * 64.0);
+        half th = (noise.eval(xy + o).r * 255.0 + 0.5) / 256.0;
+        half x = l * 2.0 - 1.0; half t = 0.5 + 0.5 * x * (gamma16 - (gamma16 - 1.0) * abs(x));     
+        if (cdrop > 0.0) {
+            half n0 = luma(xy + float2(1.0, 0.0));
+            half n1 = luma(xy - float2(1.0, 0.0));
+            half n2 = luma(xy + float2(0.0, 1.0));
+            half n3 = luma(xy - float2(0.0, 1.0));
+            half nmax = max(max(n0, n1), max(n2, n3));
+            half nmin = min(min(n0, n1), min(n2, n3));
+            half diff = nmax - l;
+
+            if (diff >= c0 && diff < cmax && nmax >= clight && (l - nmin) < diff * 0.5) {
+                t = min(t, max(0.25, t - cdrop));
+            }
+        }
+        t = l < 0.015 ? 0.0 : (l > 0.985 ? 1.0 : t);         
+        half q = clamp(floor(t * 15.0 + th), 0.0, 15.0);
+        const half4 steps = half4(0.0, 1.0, 2.0, 3.0);
+        const half4 near = half4(0.5);
+        q = dot(lv0, step(abs(steps - q), near)) + dot(lv1, step(abs(steps + 4.0 - q), near)) +
+            dot(lv2, step(abs(steps + 8.0 - q), near)) +
+            dot(lv3, step(abs(steps + 12.0 - q), near));
+        half v = t + 0.0 * q;
+        v = v + 0.0 * outLo + 0.0 * outHi + 0.0 * white16;
+        return half4(v, v, v, 1.0);
+    }
+                                                                                                                                                                                                                                                                                                                                

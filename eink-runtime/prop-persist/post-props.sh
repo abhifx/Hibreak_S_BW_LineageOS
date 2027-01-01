@@ -1,0 +1,169 @@
+#!/system/bin/sh
+STORE=/data/local/eink_persist
+PAY="$STORE/payloads"
+MNT="$STORE/mnt"
+exec >"$STORE/post.log" 2>&1
+echo "=== post-props (fs16_optionA+sf16_cont_only+fs_v3) ctx=$(cat /proc/self/attr/current 2>/dev/null) uptime=$(cat /proc/uptime) ==="
+
+n=0
+while [ "$(getprop sys.boot_completed)" != "1" ] && [ "$n" -lt 240 ]; do
+    sleep 1
+    n=$((n + 1))
+done
+echo "boot_completed=$(getprop sys.boot_completed) waited=${n}s"
+sleep 3
+
+HWC_SRC="$PAY/hwcomposer.mt6765.fs16_optionA.so"
+LIB_SRC="$PAY/libimage_process.coldither_v3.so"
+SF_SRC="$PAY/surfaceflinger.sf16_cont_only.bin"
+HWC_SHA="28dec5cd697b204f5cf7b2b9b1b30c651f3b731be3f34ba76c026a57068877d7"
+LIB_SHA="f561c4393b8193e6d8eb40b93d221e11bb94c3a7e2e0ffaf86d3b56422660b0a"
+SF_SHA="257e6dd778c6670938cc82a6aadd07f3d83d867cbf84fb6d5f1f598f90f64b55"
+
+sha_ok() {
+    [ -f "$1" ] && [ "$(sha256sum "$1" | awk '{print $1}')" = "$2" ]
+}
+
+mounted_all=0
+if sha_ok "$HWC_SRC" "$HWC_SHA" && sha_ok "$LIB_SRC" "$LIB_SHA" && sha_ok "$SF_SRC" "$SF_SHA"; then
+    # Unmount any existing bind mounts first
+    for t in /vendor/lib64/hw/hwcomposer.mt6765.so /vendor/lib64/libimage_process.so /system/bin/surfaceflinger; do
+        while umount "$t" 2>/dev/null; do :; done
+    done
+    mkdir -p "$MNT"
+    chmod 755 "$MNT"
+    while umount "$MNT" 2>/dev/null; do :; done
+    # Dedicated tmpfs WITHOUT nosuid so init can SELinux-transition to u:r:surfaceflinger:s0
+    mount -t tmpfs -o mode=755,suid tmpfs "$MNT"
+
+    cp "$HWC_SRC" "$MNT/hwcomposer.mt6765.so"
+    chmod 644 "$MNT/hwcomposer.mt6765.so"
+    chcon u:object_r:same_process_hal_file:s0 "$MNT/hwcomposer.mt6765.so"
+    mount -o bind "$MNT/hwcomposer.mt6765.so" /vendor/lib64/hw/hwcomposer.mt6765.so
+
+    cp "$LIB_SRC" "$MNT/libimage_process.so"
+    chmod 644 "$MNT/libimage_process.so"
+    chcon u:object_r:vendor_file:s0 "$MNT/libimage_process.so"
+    mount -o bind "$MNT/libimage_process.so" /vendor/lib64/libimage_process.so
+
+    cp "$SF_SRC" "$MNT/surfaceflinger"
+    chmod 755 "$MNT/surfaceflinger"
+    chcon u:object_r:surfaceflinger_exec:s0 "$MNT/surfaceflinger"
+    mount -o bind "$MNT/surfaceflinger" /system/bin/surfaceflinger
+
+    if sha_ok /vendor/lib64/hw/hwcomposer.mt6765.so "$HWC_SHA" \
+       && sha_ok /vendor/lib64/libimage_process.so "$LIB_SHA" \
+       && sha_ok /system/bin/surfaceflinger "$SF_SHA"; then
+        mounted_all=1
+        echo "ALL 3 BIND MOUNTS VERIFIED"
+    else
+        echo "ERROR: mount SHA verification failed"
+    fi
+else
+    echo "ERROR: payload missing or SHA mismatch; skipping bind mounts"
+fi
+
+# Set winning props before restarting composer/SF
+setprop vendor.xrz.hwc.image_smoothing_suppoort 1
+setprop debug.sf.eink_render 3
+setprop debug.sf.eink_enhance 100
+setprop debug.sf.eink.fs_gamma_x100 100
+setprop debug.sf.eink.gamma16_x100 100
+setprop debug.sf.eink_gamma16_x100 100
+setprop debug.sf.eink.gamma_x100 100
+setprop debug.sf.eink_gamma_x100 100
+setprop debug.sf.eink.white16_x1000 985
+setprop debug.sf.eink.fast_greys 0
+setprop debug.sf.eink.fast_full 1
+setprop vendor.xrz.hibreak_eink_bleach 235
+setprop debug.sf.eink.edge_trim_x1000 0
+setprop debug.sf.eink.edge_nodither 1
+setprop debug.sf.eink.contour 0
+setprop debug.hwui.eink_glyphs 0
+
+# Critical for FS16 settle correctness:
+# - kernel_dither=0 -> global_dither=5 (no kernel dither). With global_dither=0 the
+#   kernel's GC16-clean-after-fast path re-dithers the HWC FS16 frame to 1-bit
+#   despite HWC dither=5; global_dither=5 lets the 16-level FS16 output through.
+# - auto_clean_enabled=1 -> clean_a2=1 (stock automatic fast-mode ghosting cleanup).
+setprop debug.sf.eink_kernel_dither 0
+setprop vendor.xrz.auto_clean_enabled 1
+setprop vendor.xrz.global_refresh_mode 2147483825
+
+# Keep EinkMotion targeting Hyper (183)
+setprop debug.sf.eink_motion 1
+setprop debug.sf.eink_motion.mode 183
+setprop debug.sf.eink_motion.frames 2
+setprop debug.sf.eink_motion.end_ms 300
+setprop debug.sf.eink_motion.clean_hold_ms 300
+setprop debug.sf.eink_motion.reading_bars 0
+setprop vendor.xrz.hibreak_motion_fast 1
+setprop vendor.xrz.hibreak_ime_fast 1
+
+# Reduce verbose HWC log overhead during video / fast scrolling
+setprop persist.vendor.debug.hwc.log I
+
+if [ "$mounted_all" = "1" ]; then
+    echo "Restarting vendor.hwcomposer-2-1 to load patched binaries..."
+    setprop ctl.restart vendor.hwcomposer-2-1
+    sleep 6
+    w=0
+    while [ -z "$(pidof surfaceflinger)" ] && [ "$w" -lt 20 ]; do
+        sleep 1
+        w=$((w + 1))
+    done
+    sleep 2
+fi
+
+# Re-assert e-ink tone/bleach props after the composer/SF restart
+setprop debug.sf.eink.white16_x1000 985
+setprop debug.sf.eink.fast_greys 0
+setprop debug.sf.eink.fast_full 1
+setprop debug.sf.eink_kernel_dither 0
+setprop vendor.xrz.hibreak_eink_bleach 235
+# HD 256 (0x800000B1) resting mode: full-frame Floyd-Steinberg 16-level settle/idle.
+# EinkMotion still switches to Hyper (183 / 0xb7) for 60 fps motion and back.
+setprop vendor.xrz.global_refresh_mode 2147483825
+
+# Re-assert kernel debugfs nodes and disable FocalTech double-tap-to-wake
+echo "1 1" > /sys/kernel/debug/eink_debug/anti_alias 2>/dev/null || true
+if [ "$(cat /sys/kernel/debug/eink_debug/global_dither 2>/dev/null)" != "dither=0x5" ]; then
+    echo 5 > /sys/kernel/debug/eink_debug/global_dither 2>/dev/null || true
+fi
+if [ "$(cat /sys/kernel/debug/eink_debug/clean_a2 2>/dev/null)" != "clean_a2=1" ]; then
+    echo 1 > /sys/kernel/debug/eink_debug/clean_a2 2>/dev/null || true
+fi
+for p in /sys/devices/platform/11007000.i2c0/i2c-0/0-0038/fts_gesture_bm /sys/devices/platform/11007000.i2c0/i2c-0/0-0038/fts_gesture_mode; do
+    [ -e "$p" ] && echo 0 > "$p" 2>/dev/null || true
+done
+
+# Start relaxed gamma-watch.sh (sleep 0.1)
+if [ -f "$STORE/gamma-watch.pid" ]; then
+    kill "$(cat "$STORE/gamma-watch.pid")" 2>/dev/null || true
+fi
+setsid sh "$STORE/gamma-watch.sh" >/dev/null 2>&1 </dev/null &
+
+# Re-check fts_gesture after settling (in case restart toggled it)
+sleep 2
+for p in /sys/devices/platform/11007000.i2c0/i2c-0/0-0038/fts_gesture_bm /sys/devices/platform/11007000.i2c0/i2c-0/0-0038/fts_gesture_mode; do
+    [ -e "$p" ] && echo 0 > "$p" 2>/dev/null || true
+done
+
+# One clean GC16 kick to clear boot ghosting
+setprop vendor.xrz.force_global_refresh_mode 4
+service call SurfaceFlinger 1004 >/dev/null 2>&1
+sleep 1
+setprop vendor.xrz.force_global_refresh_mode -1
+# Final resting mode after the boot GC16 kick (EinkMotion adopt this as base).
+sleep 1
+setprop vendor.xrz.global_refresh_mode 2147483825
+sleep 1
+
+echo "mounted_all=$mounted_all sf_pid=$(pidof surfaceflinger) hwc_pid=$(pidof android.hardware.graphics.composer@2.1-service)"
+echo "hwc_sha=$(sha256sum /vendor/lib64/hw/hwcomposer.mt6765.so | awk '{print $1}')"
+echo "lib_sha=$(sha256sum /vendor/lib64/libimage_process.so | awk '{print $1}')"
+echo "sf_sha=$(sha256sum /system/bin/surfaceflinger | awk '{print $1}')"
+echo "kd=$(getprop debug.sf.eink_kernel_dither) gd=$(cat /sys/kernel/debug/eink_debug/global_dither 2>/dev/null) ac=$(getprop vendor.xrz.auto_clean_enabled) ca2=$(cat /sys/kernel/debug/eink_debug/clean_a2 2>/dev/null) smooth=$(getprop vendor.xrz.hwc.image_smoothing_suppoort)"
+echo "aa=$(cat /sys/kernel/debug/eink_debug/anti_alias 2>/dev/null) fts_bm=$(cat /sys/devices/platform/11007000.i2c0/i2c-0/0-0038/fts_gesture_bm 2>/dev/null) fts_mode=$(cat /sys/devices/platform/11007000.i2c0/i2c-0/0-0038/fts_gesture_mode 2>/dev/null | head -n1)"
+echo "hwc_log=$(getprop persist.vendor.debug.hwc.log) mode=$(getprop vendor.xrz.global_refresh_mode)"
+echo "=== post-props done ==="
