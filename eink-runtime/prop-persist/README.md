@@ -40,7 +40,7 @@ committed here. The overlays are described in `../hwc-fs16/README.md` and
      `debug.sf.eink_render=3`, `debug.sf.eink_enhance=100`,
      `debug.sf.eink.fs_gamma_x100=100`, `debug.sf.eink.gamma16_x100=100`,
      `debug.sf.eink.gamma_x100=100`, `debug.sf.eink.white16_x1000=985`,
-     `debug.sf.eink.fast_greys=0`, `debug.sf.eink.fast_full=1`, `vendor.xrz.hibreak_eink_bleach=235`,
+     `debug.sf.eink.fast_greys=1`, `debug.sf.eink.fast_full=1`, `vendor.xrz.hibreak_eink_bleach=235`,
      `debug.sf.eink.contour=0`, `debug.hwui.eink_glyphs=0`,
      `vendor.xrz.hwc.image_smoothing_suppoort=1`,
      `debug.sf.eink_sleep.mode=177`, `debug.sf.eink_sleep.clean=4`,
@@ -49,7 +49,7 @@ committed here. The overlays are described in `../hwc-fs16/README.md` and
      `vendor.xrz.auto_clean_enabled=1`, and `vendor.xrz.global_refresh_mode=2147483825`
      (HD 256 resting mode, re-applied after the boot GC16 kick);
    - restarts `vendor.hwcomposer-2-1`, waits for SurfaceFlinger, then re-asserts
-     `white16_x1000=985`, `fast_greys=0`, `kernel_dither=0` and
+     `white16_x1000=985`, `fast_greys=1`, `kernel_dither=0` and
      `hibreak_eink_bleach=235` (SurfaceFlinger's startup resets bleach to 255);
    - installs the speaker high-pass override
      `/data/vendor/audiohal/audio_param/PlaybackACF_AudioParam.xml` from
@@ -78,12 +78,15 @@ committed here. The overlays are described in `../hwc-fs16/README.md` and
 
 Why these values:
 
-- **Pipeline split:** active motion uses SF Shader 1 (1-bit threshold, bleach
-  235) with HWC smoothing disabled and no kernel dither. Settle/clean/quality
-  modes (`0xb0`, `0xb1`/`0x84`, `0xb4`, `0x4`) use SF Shader 2 (continuous luma,
-  white16 shoulder clip, black toe) + HWC `coldither_v3` full-frame tiled
-  serpentine Floyd-Steinberg to 16 levels (no strip seams, no threshold jitter,
-  pure-black/white endpoint lock) + kernel `global_dither=5` (no kernel dither).
+- **Pipeline split:** active motion (Hyper `0xb7`/`0x11`) uses SF Shader 2
+  continuous luma with `debug.sf.eink.fast_greys=1` into the kernel's 16-level
+  waveform (4-bit fast motion; HWC smoothing remains disabled for motion).
+  Settle/clean/quality modes (`0xb0`, `0xb1`/`0x84`, `0xb4`, `0x4`) use SF
+  Shader 2 (continuous luma, white16 shoulder clip, black toe) + HWC
+  `coldither_v3` full-frame tiled serpentine Floyd-Steinberg to 16 levels (no
+  strip seams, no threshold jitter, pure-black/white endpoint lock) + kernel
+  `global_dither=5` (no kernel dither). Raw A2 (`0x10`) stays on the 1-bit
+  Shader 1 path.
 - **`white16_x1000=985`:** measured on the HD highlight ramp: gray 252
   (`#FCFCFC`) and above clip to pure white, 251 stays FS16-dithered
   (79% 255 / 21% 238), and photo highlights below 252 keep detail. 905/910

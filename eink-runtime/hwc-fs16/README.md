@@ -6,7 +6,8 @@
 > `hwcomposer.mt6765.fs16_optionA.so` (`28dec5cd…`), and lib
 > `libimage_process.coldither_v3.so` (`f561c439…`). Quality modes
 > `b0/b1/b4/4` run continuous luma → HWC full-frame FS16 → kernel no dither
-> (`global_dither=5`); active motion stays 1-bit/full edge-aware Shader 1.
+> (`global_dither=5`); active Hyper motion uses the 4-bit (16-grey) Shader 2
+> fast path with `debug.sf.eink.fast_greys=1` (raw A2 remains 1-bit Shader 1).
 > `_syncprop` also makes SF reload global/force mode properties every pass so
 > Clear Ghosting mode 4 cannot race into 1-bit Shader 1 during motion
 > (`hwc-fs16/surfaceflinger.syncprop.patch.txt`).
@@ -19,7 +20,8 @@
 > (clips `#FCFCFC`+ to pure white, preserves highlights below 252),
 > `vendor.xrz.hibreak_eink_bleach=235`, **`debug.sf.eink_kernel_dither=0`
 > (`global_dither=5`)**, and HD 256 resting mode `vendor.xrz.global_refresh_mode=2147483825`.
-> Measured HWC smoothing 36–45 ms/frame; active motion stays 1-bit/60 fps.
+> Measured HWC smoothing 36-45 ms/frame; active Hyper motion is 4-bit
+> 16-grey via the kernel fast path (`fast_greys=1`).
 > See `../CURRENT-2027-01-01.md` for the full verified pipeline,
 > measurements, hashes and the `global_dither=5` finding. The notes below
 > describe the earlier 2026-12-25 `fs16` snapshot; in particular,

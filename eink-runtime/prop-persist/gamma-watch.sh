@@ -66,6 +66,9 @@ while true; do
     [ "$(getprop vendor.xrz.hibreak_eink_bleach)" != "235" ] && setprop vendor.xrz.hibreak_eink_bleach 235
     [ "$(getprop debug.sf.eink.white16_x1000)" != "985" ] && setprop debug.sf.eink.white16_x1000 985
     [ "$(getprop debug.sf.eink_kernel_dither)" != "0" ] && setprop debug.sf.eink_kernel_dither 0
+    # 4-bit (16-grey) fast path: Hyper/A2 motion uses Shader 2 continuous luma
+    # instead of the 1-bit blue-noise Shader 0.
+    [ "$(getprop debug.sf.eink.fast_greys)" != "1" ] && setprop debug.sf.eink.fast_greys 1
     # EinkMotion's IME-held fast state can stick at Hyper 183 after the keyboard hides.
     # Keep IME-driven fast off; touch/motion frames still enter fast dynamically.
     [ "$(getprop vendor.xrz.hibreak_ime_fast)" != "0" ] && setprop vendor.xrz.hibreak_ime_fast 0

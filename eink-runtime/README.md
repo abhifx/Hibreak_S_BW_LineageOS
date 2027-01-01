@@ -15,14 +15,16 @@ state, measurements and file hashes. Summary:
   without the smearing/painting effect of edge-snap front ends.
 - SF `surfaceflinger.sf16_cont_only_syncprop.bin` (`817620e4...`): Shader 2 is a compact
   continuous-luma pass-through (endpoint/white16 clip only, no neighbor taps);
-  Shader 1 remains the full edge-aware 1-bit shader for active motion/fast
-  modes. SF selects Shader 2 for `0xb0`/`0xb1`/`0xb4`/`0x84`/`0x4`.
+  Shader 1 remains the full edge-aware 1-bit shader for raw A2/legacy modes.
+  SF selects Shader 2 for `0xb0`/`0xb1`/`0xb4`/`0x84`/`0x4`, and with
+  `debug.sf.eink.fast_greys=1` also for Hyper motion (`0xb7`/`0x11`), making
+  active motion 4-bit (16-grey) instead of 1-bit.
 - HWC `hwcomposer.mt6765.fs16_optionA.so` (`28dec5cd...`) + lib
   `libimage_process.coldither_v3.so` (`f561c439...`): full-frame serpentine
-  Floyd–Steinberg 16-level worker (no 8-strip seams, no threshold jitter,
+  Floyd-Steinberg 16-level worker (no 8-strip seams, no threshold jitter,
   single-channel luma, round-to-nearest, pure-black/white endpoint lock). HWC
-  smoothing enabled for `{b0,b1,b4,4}` only, `dither=5`; active motion stays
-  1-bit at 60 fps.
+  smoothing enabled for `{b0,b1,b4,4}` only, `dither=5`; motion uses the
+  kernel's 16-grey fast path without HWC FS smoothing.
 - **`debug.sf.eink_kernel_dither=0` (`global_dither=5`)** is required: with
   `global_dither=0` the kernel's GC16-clean-after-fast path re-dithered the
   settle frame back to 1-bit (`0/240`) even though HWC requested `dither=5`.

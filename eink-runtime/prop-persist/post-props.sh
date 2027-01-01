@@ -71,7 +71,7 @@ setprop debug.sf.eink.fs_gamma_x100 100
 setprop debug.sf.eink.gamma16_x100 100
 setprop debug.sf.eink.gamma_x100 100
 setprop debug.sf.eink.white16_x1000 985
-setprop debug.sf.eink.fast_greys 0
+setprop debug.sf.eink.fast_greys 1
 setprop debug.sf.eink.fast_full 1
 setprop vendor.xrz.hibreak_eink_bleach 235
 setprop debug.sf.eink.contour 0
@@ -127,7 +127,7 @@ fi
 
 # Re-assert e-ink tone/bleach props after the composer/SF restart
 setprop debug.sf.eink.white16_x1000 985
-setprop debug.sf.eink.fast_greys 0
+setprop debug.sf.eink.fast_greys 1
 setprop debug.sf.eink.fast_full 1
 setprop debug.sf.eink_kernel_dither 0
 setprop vendor.xrz.hibreak_eink_bleach 235
