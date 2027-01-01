@@ -1,22 +1,23 @@
 # HiBreak S vendor-HWC error-diffusion smoothing (HiBreak Pro `imageSmoothing`, serpentine FS)
 
-> **Update 2027-01-01 (final):** SF `surfaceflinger.sf16_cont_only.bin`
-> (`257e6dd7…`, compact continuous-luma Shader 2 — no edge snapping/stroke
-> push, endpoint/white16 clip only) feeds HWC
-> `hwcomposer.mt6765.fs16_optionA.so` (`28dec5cd…`), and lib
-> `libimage_process.coldither_v3.so` (`f561c439…`). Quality modes
-> `b0/b1/b4/4` run continuous luma → HWC full-frame FS16 → kernel no dither
-> (`global_dither=5`); active motion stays 1-bit/full edge-aware Shader 1.
-> Edge-snap front ends were rejected for photo smearing; earlier toe001 wClip
-> notes below are superseded. `coldither_v3` replaces the
-> 8-strip/jitter worker with a full-frame tiled serpentine Floyd–Steinberg
-> worker (first strip task processes the whole `stride/4 = 1440`-row frame,
-> single-channel luma `(38R+75G+15B)>>7`, round-to-nearest, pure black/white
-> endpoint lock, no threshold jitter). Runtime props: `white16_x1000=985`
-> (clips `#FCFCFC`+ to pure white, preserves highlights below 252),
-> `vendor.xrz.hibreak_eink_bleach=235`, **`debug.sf.eink_kernel_dither=0`
-> (`global_dither=5`)**, and HD 256 resting mode `vendor.xrz.global_refresh_mode=2147483825`.
-> Measured HWC smoothing 36–45 ms/frame; active motion stays 1-bit/60 fps.
+> **Update 2027-01-01 (latest, hybrid Stucki static + 16-level blue-noise motion):**
+> SF `surfaceflinger.cont_bn16.bin` (`ceab2844.`) outputs continuous luma in
+> Shader 2 (HD/CLEAN/`b0`/`b1`/`b4`/`4`) and 16-level blue-noise with random
+> per-64x64-cell phase in Shader 0/1 (motion/A2/FAST). HWC
+> `hwcomposer.mt6765.fs16_optionA.so` (`28dec5cd.`) runs `imageSmoothing` for
+> the static quality modes and passes `dither=5`; `libimage_process.coldither_v4_stucki.so`
+> (`4e3aaa03.`) implements full-frame serpentine Stucki `/42` error diffusion
+> (`8 4 / 2 4 8 4 2 / 1 2 4 2 1`, 16 levels `0,17,...,255`, endpoint
+> absorption). Live HWC verbose log: `processImage: smoothing spend: 41-44 ms`.
+> Kernel `global_dither=5` leaves the 16-level result untouched. Motion uses
+> `fast_greys=0` (SF Shader 1, HWC smoothing off): 16-level blue-noise,
+> ~43 commits/s on a Settings drag, 30 fps video 29.7/s, 60 fps video ~44/s.
+> Previous payloads (`sd16_bn16r` `d3bae0b7.`, `sd16_bn16` `e4532070.`,
+> `sd16_edge16` `38cab297.`, `direct16` `dccd632f.`, `coldither_v3` `f561c439.`)
+> remain in `/data/local/eink_persist/payloads/` for rollback. Edge-snap front
+> ends were rejected for photo smearing; earlier toe001 wClip notes below are
+> superseded. Shader sources and rebuilds are in `cont_bn16/`, `sd16_bn16r/`
+> and `sd16_bn16/`.
 > See `../CURRENT-2027-01-01.md` for the full verified pipeline,
 > measurements, hashes and the `global_dither=5` finding. The notes below
 > describe the earlier 2026-12-25 `fs16` snapshot; in particular,

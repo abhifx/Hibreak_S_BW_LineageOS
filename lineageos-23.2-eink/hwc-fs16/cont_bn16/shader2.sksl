@@ -1,0 +1,31 @@
+    uniform shader img;
+    uniform shader noise;
+    uniform float gamma16;
+    uniform float invSpan;
+    uniform float c0;
+    uniform float cmax;
+    uniform float clight;
+    uniform float cdrop;
+    uniform float contourLo;
+    uniform float contourHi;
+    uniform float edgeNoDither;
+    uniform float edgeTrim;
+    uniform float edgeTrimInv;
+    uniform half3 lumaW;
+    uniform half lumaB;
+    uniform half4 pv0;
+    uniform half4 pv1;
+    uniform half4 pv2;
+    uniform half4 pv3;
+    half4 main(float2 xy){
+        half l=dot(img.eval(xy).rgb,lumaW)+lumaB;
+        half wc=clamp(1.0/max(invSpan,1.0),0.70,1.0);
+        half bc=0.02;
+        if(l<=bc)return half4(0.0,0.0,0.0,1.0);
+        if(l>=wc)return half4(1.0,1.0,1.0,1.0);
+        half t=saturate((l-bc)/max(wc-bc,0.001));
+        if(gamma16!=1.0)t=pow(t,gamma16);
+        half keep=0.0*(noise.eval(xy).r+c0+cmax+clight+cdrop+contourLo+contourHi+edgeNoDither+edgeTrim+edgeTrimInv+dot(pv0+pv1+pv2+pv3,half4(1.0)));
+        half v=saturate(t+keep);
+        return half4(v,v,v,1.0);
+    }

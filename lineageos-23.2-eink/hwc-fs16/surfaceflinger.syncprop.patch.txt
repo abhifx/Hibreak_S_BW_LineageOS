@@ -1,0 +1,15 @@
+surfaceflinger.sf16_cont_only -> surfaceflinger.sf16_cont_only_syncprop
+File offsets (vaddr == file offset in the .text mapping) in the AArch64 binary:
+
+0x4240cc: 0x370009ba  (tbnz w26, #0, 0x424200) -> 0x1400004d  (b 0x424200)
+0x4240d0: 0x37080a9a  (tbnz w26, #1, 0x424220) -> 0x14000054  (b 0x424220)
+
+Effect: updateEinkSettings() reads global_refresh_mode and
+force_global_refresh_mode on every call instead of only when the property-watch
+bitmask marks them changed. Clear Ghosting (force=4) therefore cannot race into
+the cached 1-bit fast mode when triggered during touch/Hyper motion.
+
+Base: surfaceflinger.sf16_cont_only.bin
+      sha256 257e6dd778c6670938cc82a6aadd07f3d83d867cbf84fb6d5f1f598f90f64b55
+Result: surfaceflinger.sf16_cont_only_syncprop.bin
+      sha256 817620e4641527c173b8c63206dfbf3568082d7ea5dcf3cc7c1b9d69acf528f2

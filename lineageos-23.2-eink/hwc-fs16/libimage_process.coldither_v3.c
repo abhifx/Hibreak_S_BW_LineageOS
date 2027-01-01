@@ -69,20 +69,22 @@ int xrz_colorDither(void *src, void *dst, void *prevSrc, void *prevDst,
             int y = (dir == 1) ? 0 : (H - 1);
             for (int n = 0; n < H; n++, y += dir) {
                 int s = tile[k][y];
-                int q, e;
-                if (s == 0) {
+                int v = s + ((cur[y + 1] + inRow + 8) >> 4);
+                if (v < 0) v = 0;
+                else if (v > 255) v = 255;
+                int lvl = (v + 8) / 17;
+                int q = lvl * 17;
+                int e = v - q;
+                /* Endpoint guard: near-end source values stay solid and absorb error,
+                 * so diffusion cannot seed isolated speckles at ramp ends.
+                 * Source-based so accumulated error cannot punch through dark/bright regions. */
+                if (s <= 12) {
                     q = 0;
                     e = 0;
-                } else if (s == 255) {
+                } else if (s >= 243) {
                     q = 255;
                     e = 0;
                 } else {
-                    int v = s + ((cur[y + 1] + inRow + 8) >> 4);
-                    if (v < 0) v = 0;
-                    else if (v > 255) v = 255;
-                    int lvl = (v + 8) / 17;
-                    q = lvl * 17;
-                    e = v - q;
                     if (dir == 1) {
                         nxt[y]     += 3 * e;
                         nxt[y + 1] += 5 * e;
@@ -93,6 +95,7 @@ int xrz_colorDither(void *src, void *dst, void *prevSrc, void *prevDst,
                         nxt[y]     += 1 * e;
                     }
                 }
+                /* inRow is always the right-neighbor FS term (7/16). */
                 inRow = 7 * e;
                 tile[k][y] = (u8)q;
             }

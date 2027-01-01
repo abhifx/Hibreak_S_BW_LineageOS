@@ -6,14 +6,14 @@
 # Prop-only HiBreak e-ink persistence:
 # 1) Lock early boot props at post-fs before SurfaceFlinger/Zygote start.
 #    Keep EinkMotion ON targeting Hyper (183 / 0x11) for fast scrolling and
-#    debug.hwui.eink_glyphs=0 for smooth, sharp standard AA glyphs.
+#    debug.hwui.eink_glyphs=4 for autohinted, grid-fitted crisp AA glyphs.
 setprop debug.sf.eink_motion 1
 setprop debug.sf.eink_motion.mode 183
 setprop debug.sf.eink_motion.frames 2
 setprop debug.sf.eink_motion.end_ms 300
 setprop debug.sf.eink_motion.clean_hold_ms 300
 setprop debug.sf.eink_motion.reading_bars 0
-setprop debug.hwui.eink_glyphs 0
+setprop debug.hwui.eink_glyphs 4
 
 # 2) Wait briefly for /data, run early-props.sh synchronously, and launch post-props.sh in su domain.
 n=0

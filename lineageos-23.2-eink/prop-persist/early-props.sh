@@ -13,8 +13,10 @@ mkdir -p "$STORE"
     setprop debug.sf.eink_motion.clean_hold_ms 300
     setprop debug.sf.eink_motion.reading_bars 0
     setprop vendor.xrz.hibreak_motion_fast 1
-    setprop vendor.xrz.hibreak_ime_fast 1
-    # Standard smooth AA glyphs (restored from pre-11:10 verified-good config).
-    setprop debug.hwui.eink_glyphs 0
+    # IME-held fast mode can stick at Hyper 183 after the keyboard hides; keep it off.
+    # Active touch/motion still switches to Hyper dynamically.
+    setprop vendor.xrz.hibreak_ime_fast 0
+    # Autohinted, grid-fitted crisp AA glyphs (ROM default).
+    setprop debug.hwui.eink_glyphs 4
     echo "eink_motion=$(getprop debug.sf.eink_motion) mode=$(getprop debug.sf.eink_motion.mode) eink_glyphs=$(getprop debug.hwui.eink_glyphs) sf_pid=$(pidof surfaceflinger)"
 } >"$STORE/early.log" 2>&1

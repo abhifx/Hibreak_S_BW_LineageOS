@@ -1,0 +1,23 @@
+    uniform shader img;
+    uniform shader noise;
+    uniform float bleach;
+    uniform float bleach1;
+    uniform float crush;
+    uniform float crush06;
+    uniform float gamma;
+    uniform float white;
+    uniform half3 lumaW;
+    uniform half lumaB;
+    half4 main(float2 xy){
+        half y=dot(img.eval(xy).rgb,lumaW)+lumaB;
+        half t=saturate(y/white);
+        if(bleach<1.0)t=mix(t,1.0,smoothstep(bleach,bleach1,y));
+        if(crush>0.0)t*=smoothstep(crush06,crush,y);
+        if(t<=0.0)return half4(0.0,0.0,0.0,1.0);
+        if(t>=1.0)return half4(1.0,1.0,1.0,1.0);
+        t=pow(t,gamma);
+        half th=(noise.eval(xy).r*255.0+0.5)/256.0;
+        half q=clamp(floor(t*15.0+th),0.0,15.0);
+        half v=q/15.0;
+        return half4(v,v,v,1.0);
+    }

@@ -9,29 +9,43 @@ stock Android 14 vendor.
 See **[CURRENT-2027-01-01.md](CURRENT-2027-01-01.md)** for the full verified
 state, measurements and file hashes. Summary:
 
-- **Final pipeline:** SF continuous luma (no edge processing) → HWC
-  full-frame serpentine Floyd–Steinberg 16-level (`libimage_process.coldither_v3.so`)
-  → kernel no dither (`global_dither=5`). Crisp text/UI and smooth photos
-  without the smearing/painting effect of edge-snap front ends.
-- SF `surfaceflinger.sf16_cont_only.bin` (`257e6dd7...`): Shader 2 is a compact
-  continuous-luma pass-through (endpoint/white16 clip only, no neighbor taps);
-  Shader 1 remains the full edge-aware 1-bit shader for active motion/fast
-  modes. SF selects Shader 2 for `0xb0`/`0xb1`/`0xb4`/`0x84`/`0x4`.
-- HWC `hwcomposer.mt6765.fs16_optionA.so` (`28dec5cd...`) + lib
-  `libimage_process.coldither_v3.so` (`f561c439...`): full-frame serpentine
-  Floyd–Steinberg 16-level worker (no 8-strip seams, no threshold jitter,
-  single-channel luma, round-to-nearest, pure-black/white endpoint lock). HWC
-  smoothing enabled for `{b0,b1,b4,4}` only, `dither=5`; active motion stays
-  1-bit at 60 fps.
+- **Latest pipeline (hybrid: Stucki error diffusion for static, 16-level blue-noise for motion):**
+  - SF `surfaceflinger.cont_bn16.bin` (`ceab2844...`, built from `sd16_edge16`):
+    Shader 2 (HD/CLEAN/`b0`/`b1`/`b4`/`4`) outputs continuous luma; Shader 0/1
+    (motion/A2/FAST) output 16-level blue-noise with random per-64x64-cell phase
+    (no edge snap/push/contour/knockout).
+  - HWC `hwcomposer.mt6765.fs16_optionA.so` (`28dec5cd...`) enables
+    `imageSmoothing` for `{b0,b1,b4,4}` and writes `dither=5`; kernel
+    `global_dither=5` leaves the result untouched.
+  - `libimage_process.coldither_v4_stucki.so` (`4e3aaa03...`) replaces
+    `xrz::EffectTask::colorDither` with a full-frame serpentine Stucki `/42`
+    worker (`8 4 / 2 4 8 4 2 / 1 2 4 2 1`, 16 levels `0,17,...,255`, endpoint
+    absorption). Live HWC log: `processImage: smoothing spend: 41-44 ms` on
+    static frames.
+  - `debug.sf.eink.fast_greys=0` keeps Hyper/A2 motion on SF Shader 1 (16-level
+    blue-noise, no 40 ms worker).
+  - Verified live: static and motion frames have exactly the 16 levels
+    `0,17,...,255`; solid black -> 0, solid white -> 255.
+- **Performance retained:** 30 fps H.264 video 29.7 commits/s; 60 fps H.264
+  video ~44 commits/s; Settings drag ~43 commits/s (median 18.5 ms),
+  all 16-level `mode=0x11` in motion with no kernel dither. Static quality
+  matching the Stucki simulation (MAE ~0.5 code, remainder from screenshot /
+  8-bit rounding).
+- **Per-app switching:** `gamma-watch.sh` watches
+  `wm_set_resumed_activity` via `logcat -b events`, ignores transient
+  overlays/IME, resolves the app's mode with HiBreakParts' priority, and on
+  every foreground package change applies the mode and forces one clean GC16
+  full-panel repaint (plus the existing static-183 repair). This clears stale
+  old-app content and works even if HiBreakParts' policy service is restarted.
+  Browser/WebView video stays in Hyper 183 and is not disturbed.
 - **`debug.sf.eink_kernel_dither=0` (`global_dither=5`)** is required: with
   `global_dither=0` the kernel's GC16-clean-after-fast path re-dithered the
   settle frame back to 1-bit (`0/240`) even though HWC requested `dither=5`.
 - `white16_x1000=985` fixes blown highlights: gray 252 (`#FCFCFC`) and above
   clip to pure white, 251 stays dithered, and photo highlights below 252 keep
-  detail. Black toe lowered `0.015→0.001` so 1–3/255 shadow tones dither
-  smoothly instead of clipping to flat black (exact 0 stays pure black).
-  Measured on the HD test page: all 16 levels present, midtone means within
-  ±0.5 code, no banding/seams.
+  detail. Exact 0 stays pure black, while 1–3/255 shadow tones still dither
+  into 0/17 instead of clipping to flat black. Measured on the HD test page:
+  all 16 levels present, midtone means within ±0.5 code, no banding/seams.
 - `vendor.xrz.global_refresh_mode=2147483825` (HD 256) is set as the resting
   mode after the boot GC16 kick (init defaults to 179 and EinkMotion can leave
   the boot frame at Hyper 183); EinkMotion still uses Hyper during motion.
