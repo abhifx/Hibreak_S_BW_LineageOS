@@ -50,7 +50,11 @@ committed here. The overlays are described in `../hwc-fs16/README.md` and
    - restarts `vendor.hwcomposer-2-1`, waits for SurfaceFlinger, then re-asserts
      `white16_x1000=985`, `fast_greys=0`, `kernel_dither=0` and
      `hibreak_eink_bleach=235` (SurfaceFlinger's startup resets bleach to 255);
-   - writes `anti_alias=1 1`, forces `global_dither=5` / `clean_a2=1`, disables
+   - installs the speaker high-pass override
+  `/data/vendor/audiohal/audio_param/PlaybackACF_AudioParam.xml` from
+  `/data/local/eink_persist/audio/PlaybackACF_AudioParam.xml` (see
+  `../audio-runtime/README.md`);
+- writes `anti_alias=1 1`, forces `global_dither=5` / `clean_a2=1`, disables
      the FocalTech double-tap gesture, starts `gamma-watch.sh`, and triggers one
      forced GC16 clean frame (`force_global_refresh_mode=4` + SF transaction
      1004) to clear boot ghosting;

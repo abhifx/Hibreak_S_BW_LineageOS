@@ -125,6 +125,21 @@ setprop vendor.xrz.hibreak_eink_bleach 235
 # EinkMotion still switches to Hyper (183 / 0xb7) for 60 fps motion and back.
 setprop vendor.xrz.global_refresh_mode 2147483825
 
+# Speaker protection: MTK HAL PlaybackACF speaker path uses a 200 Hz 2nd-order
+# high-pass so max-volume music no longer overdrives the speaker/amp (crackle).
+# The HAL reads this override from /data/vendor/audiohal/audio_param and hot-reloads it.
+AUDIO_SRC="$STORE/audio/PlaybackACF_AudioParam.xml"
+AUDIO_DST="/data/vendor/audiohal/audio_param/PlaybackACF_AudioParam.xml"
+if [ -f "$AUDIO_SRC" ]; then
+    mkdir -p /data/vendor/audiohal/audio_param 2>/dev/null
+    if ! cmp -s "$AUDIO_SRC" "$AUDIO_DST" 2>/dev/null; then
+        cp "$AUDIO_SRC" "$AUDIO_DST"
+    fi
+    chown audioserver:audio "$AUDIO_DST" 2>/dev/null
+    chmod 600 "$AUDIO_DST" 2>/dev/null
+    chcon u:object_r:mtk_audiohal_data_file:s0 "$AUDIO_DST" 2>/dev/null
+fi
+
 # Re-assert kernel debugfs nodes and disable FocalTech double-tap-to-wake
 echo "1 1" > /sys/kernel/debug/eink_debug/anti_alias 2>/dev/null || true
 if [ "$(cat /sys/kernel/debug/eink_debug/global_dither 2>/dev/null)" != "dither=0x5" ]; then
@@ -166,4 +181,5 @@ echo "sf_sha=$(sha256sum /system/bin/surfaceflinger | awk '{print $1}')"
 echo "kd=$(getprop debug.sf.eink_kernel_dither) gd=$(cat /sys/kernel/debug/eink_debug/global_dither 2>/dev/null) ac=$(getprop vendor.xrz.auto_clean_enabled) ca2=$(cat /sys/kernel/debug/eink_debug/clean_a2 2>/dev/null) smooth=$(getprop vendor.xrz.hwc.image_smoothing_suppoort)"
 echo "aa=$(cat /sys/kernel/debug/eink_debug/anti_alias 2>/dev/null) fts_bm=$(cat /sys/devices/platform/11007000.i2c0/i2c-0/0-0038/fts_gesture_bm 2>/dev/null) fts_mode=$(cat /sys/devices/platform/11007000.i2c0/i2c-0/0-0038/fts_gesture_mode 2>/dev/null | head -n1)"
 echo "hwc_log=$(getprop persist.vendor.debug.hwc.log) mode=$(getprop vendor.xrz.global_refresh_mode)"
+echo "audio_acf=$(sha256sum /data/vendor/audiohal/audio_param/PlaybackACF_AudioParam.xml 2>/dev/null | awk '{print $1}')"
 echo "=== post-props done ==="
