@@ -166,8 +166,11 @@ error code from the failing stage.
   gray plane: row `y` starts at `y * width`, for exactly `width * height` bytes
   at offset 0. RGBA row padding and the rest of the backing allocation are not
   used as gray output.
-- EGL is initialized lazily once. The current ES2 context brings up the PowerVR
-  client for both GPU conversion and the cached CPU-lock fallback.
+- EGL is initialized lazily. The current ES2 context brings up the PowerVR client
+  for both GPU conversion and the cached CPU-lock fallback. The HWC shim sets
+  `reserved & 2` on the first job after display wake; the helper then recreates
+  its EGL/PBUFFER context and cached GLES2 resources so a power-domain reset
+  cannot leave the physical panel showing a stale frame.
 - By default, input and output AHardwareBuffers are imported as EGL images and
   GLES2 textures. The output texture is attached to an FBO. Each fragment
   samples four source texels, computes four BT.601 gray values with the selected
@@ -182,19 +185,26 @@ error code from the failing stage.
 - Per-request EGL images, textures, and FBOs are destroyed. The shader program,
   Bayer textures, and quad VBO are cached. Any GPU setup/draw failure falls back
   to the existing CPU NEON converter; `--cpu` skips GPU setup entirely.
-- Four RGBA8888 backing buffers are allocated with
-  `CPU_READ_RARELY | CPU_WRITE_RARELY | GPU_FRAMEBUFFER` first, then with
-  `GPU_SAMPLED_IMAGE` added if needed. CPU-only allocation remains the final
-  compatibility fallback. The helper validates format, layers, dimensions,
-  stride, required usage, and size arithmetic proving the backing allocation
-  can hold the packed `width * height`-byte payload.
-- With `reserved == 1`, the raw target receives the same packed prefix before
+- Raw-target requests (`reserved & 1`) allocate one RGBA8888 backing buffer;
+  standalone/non-raw clients retain the original four-buffer pool. The HWC
+  vendor path is synchronous and treats the returned handle only as an
+  acknowledgement after the real vendor fd has been populated, so extra raw
+  backings consume CMA without adding pipeline depth.
+- Backings use `CPU_READ_RARELY | CPU_WRITE_RARELY | GPU_FRAMEBUFFER` first,
+  then with `GPU_SAMPLED_IMAGE` added if needed. CPU-only allocation remains the
+  final compatibility fallback. The helper validates format, layers,
+  dimensions, stride, required usage, and size arithmetic proving the backing
+  allocation can hold the packed `width * height`-byte payload.
+- With `reserved & 1`, the raw target receives the same packed prefix before
   the normal output handle is returned. The received raw fd is always closed by
   the helper; input AHardwareBuffers are released on every success/error path.
-- The helper retains a reference to every pool entry and rotates through them.
-  A client must release each received output after consuming it and must not
-  have more than four output handles outstanding, or an older handle may be
-  overwritten.
+- The helper retains a reference to every active pool entry and rotates through
+  them. A non-raw client must release each received output after consuming it
+  and must not have more than four output handles outstanding. The input cache
+  keeps two recent client targets. The synchronous HWC path was A/B tested with
+  two versus three entries: two kept substantially more CMA free (3.4-3.9 MB
+  during a 45 s scroll soak instead of near zero) without reducing frame rate or
+  increasing helper fallbacks.
 - Geometry is fixed for the daemon lifetime. Restart it to change width/height;
   a mismatched request receives status 7.
 - `--once` accepts one connection and exits after that request, successful or

@@ -199,13 +199,22 @@ $knobs = [ordered]@{
     # Brightness is manual on this device; skip SF's extra luma/region-sampling
     # composition passes to reduce GPU work and buffer pressure.
     'debug.sf.luma_sampling'          = 0
+    # TrebleDroid's MTK APP_ROTATE hint raises both clusters only for the touch/
+    # fling window, then expires. Repeated Settings A/B tests cut jank from
+    # 6.9-10.4% to 1.6-2.1% and p90 from 23-40 ms to 18-22 ms.
+    'persist.sys.phh.touch_hint'      = 'rotate'
+    # Skia Vulkan reduced Settings GPU time and frame tails in repeated A/B
+    # tests. apply.sh restarts zygote after these properties are set, and the
+    # boot re-apply path repeats that order after DSU boots.
+    'debug.hwui.renderer'             = 'skiavk'
 }
 
-# Preserve the first pre-deployment values so -Revert restores properties too.
-$snap = (Sh "test -f $D/props-before.env; echo `$?").Trim()
-if ($snap -ne '0') {
-    Sh "mkdir -p $D; : > $D/props-before.env" | Out-Null
-    foreach ($k in $knobs.Keys) {
+# Preserve pre-deployment values so -Revert restores properties too. Append
+# newly introduced keys even when an older deploy already created the file.
+Sh "mkdir -p $D; touch $D/props-before.env" | Out-Null
+foreach ($k in $knobs.Keys) {
+    $present = (Sh "grep -q '^$k=' $D/props-before.env; echo `$?").Trim()
+    if ($present -ne '0') {
         $v = (Sh "getprop $k").Trim()
         Sh "printf '%s=%s\n' '$k' '$v' >> $D/props-before.env" | Out-Null
     }

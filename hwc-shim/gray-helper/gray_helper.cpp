@@ -1,6 +1,7 @@
 // gray_helper -- standalone cross-process RGBA8888 -> packed gray8 converter.
 //
-// The helper owns a four-entry RGBA8888 AHardwareBuffer backing pool. A client
+// The helper owns an RGBA8888 AHardwareBuffer backing pool: one entry for the
+// synchronous raw-target HWC path, four for standalone/non-raw clients. A client
 // sends a fixed GrayRequest packet, then an AHardwareBuffer handle. The helper
 // initializes EGL (PowerVR), converts with GLES2 or a NEON fallback, writes
 // exactly width*height packed gray bytes at offset 0, and sends the RGBA backing
@@ -39,7 +40,8 @@
 namespace {
 
 constexpr const char* kDefaultSocket = "/data/local/tmp/hwcgray.sock";
-constexpr uint32_t kPoolSize = 4;
+constexpr uint32_t kMaxPoolSize = 4;
+constexpr uint32_t kRawPoolSize = 1;
 constexpr int kSocketTimeoutSeconds = 5;
 constexpr useconds_t kConnectRetryMicros = 50000;
 
@@ -50,6 +52,9 @@ constexpr uint32_t kErrorMagic = 0x31455748u;    // 'H' 'W' 'E' '1'
 constexpr uint32_t kRawTargetMagic = 0x314f5748u;  // 'H' 'W' 'O' '1'
 constexpr uint32_t kGbMagic = 0x47423031u;         // 'G' 'B' '0' '1'
 constexpr uint32_t kProtocolVersion = 2;
+constexpr uint32_t kGrayFlagRawOutput = 1u;
+constexpr uint32_t kGrayFlagResetEgl = 2u;
+constexpr uint32_t kGrayFlagsMask = kGrayFlagRawOutput | kGrayFlagResetEgl;
 
 #pragma pack(push, 1)
 struct GrayRequest {
@@ -592,12 +597,13 @@ struct GpuRequestResources {
 };
 
 struct BufferPool {
-    AHardwareBuffer* buffers[kPoolSize]{};
-    EGLImageKHR output_images[kPoolSize]{};
-    GLuint output_textures[kPoolSize]{};
-    GLuint framebuffers[kPoolSize]{};
+    AHardwareBuffer* buffers[kMaxPoolSize]{};
+    EGLImageKHR output_images[kMaxPoolSize]{};
+    GLuint output_textures[kMaxPoolSize]{};
+    GLuint framebuffers[kMaxPoolSize]{};
     uint32_t width = 0;
     uint32_t height = 0;
+    uint32_t count = 0;
     uint32_t next = 0;
     uint64_t usage = 0;
     bool initialized = false;
@@ -626,7 +632,8 @@ bool request_damage(const GrayRequest& request, uint32_t* left, uint32_t* top,
 
 bool useful_partial_damage(const GrayRequest& request) {
     uint32_t left, top, right, bottom;
-    if (request.reserved != 1 || !request_damage(request, &left, &top, &right, &bottom)) return false;
+    if ((request.reserved & kGrayFlagRawOutput) == 0 ||
+        !request_damage(request, &left, &top, &right, &bottom)) return false;
     const uint64_t changed = (uint64_t)(right - left + 1) * (bottom - top + 1);
     const uint64_t total = (uint64_t)request.width * request.height;
     return changed > 0 && changed * 4 < total * 3;
@@ -635,7 +642,7 @@ bool useful_partial_damage(const GrayRequest& request) {
 void release_pool_gpu() {
     if (!g_egl.ready) return;
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
-    for (uint32_t i = 0; i < kPoolSize; ++i) {
+    for (uint32_t i = 0; i < kMaxPoolSize; ++i) {
         if (g_pool.framebuffers[i]) {
             glDeleteFramebuffers(1, &g_pool.framebuffers[i]);
             g_pool.framebuffers[i] = 0;
@@ -654,7 +661,7 @@ void release_pool_gpu() {
 
 void release_pool() {
     release_pool_gpu();
-    for (uint32_t i = 0; i < kPoolSize; ++i) {
+    for (uint32_t i = 0; i < kMaxPoolSize; ++i) {
         if (g_pool.buffers[i]) {
             AHardwareBuffer_release(g_pool.buffers[i]);
             g_pool.buffers[i] = nullptr;
@@ -665,13 +672,22 @@ void release_pool() {
     g_accum_width = 0;
     g_accum_height = 0;
     g_accum_onebit = 0;
-    for (uint32_t i = 0; i < kPoolSize; ++i) {
+    for (uint32_t i = 0; i < kMaxPoolSize; ++i) {
         g_pool.output_images[i] = EGL_NO_IMAGE_KHR;
     }
 }
 
+void reset_egl_after_wake() {
+    if (!g_egl.ready) return;
+    release_pool_gpu();
+    gpu_cleanup();
+    egl_cleanup();
+    LOGI("EGL reset requested after display wake");
+}
+
 bool pool_complete() {
-    for (uint32_t i = 0; i < kPoolSize; ++i) {
+    if (g_pool.count == 0 || g_pool.count > kMaxPoolSize) return false;
+    for (uint32_t i = 0; i < g_pool.count; ++i) {
         if (!g_pool.buffers[i]) return false;
     }
     return true;
@@ -693,7 +709,7 @@ bool valid_rgba_backing(const AHardwareBuffer_Desc& desc, uint32_t width, uint32
 }
 
 bool ensure_pool_slot_gpu(uint32_t slot) {
-    if (slot >= kPoolSize || !g_pool.buffers[slot]) return false;
+    if (slot >= g_pool.count || !g_pool.buffers[slot]) return false;
     if (g_pool.framebuffers[slot] && g_pool.output_textures[slot] &&
         g_pool.output_images[slot] != EGL_NO_IMAGE_KHR) {
         return true;
@@ -743,7 +759,7 @@ bool ensure_pool_slot_gpu(uint32_t slot) {
 bool try_gpu_convert(AHardwareBuffer* input, uint32_t output_index,
                      const GrayRequest& request) {
     if (g_converter_mode == ConverterMode::CPU || request.width % 4 != 0 ||
-        output_index >= kPoolSize) return false;
+        output_index >= kMaxPoolSize) return false;
 
     AHardwareBuffer* output = g_pool.buffers[output_index];
     AHardwareBuffer_Desc output_desc{};
@@ -849,19 +865,25 @@ bool try_gpu_convert(AHardwareBuffer* input, uint32_t output_index,
     return true;
 }
 
-int ensure_pool(uint32_t width, uint32_t height) {
+int ensure_pool(uint32_t width, uint32_t height, uint32_t count) {
+    if (count != kRawPoolSize) count = kMaxPoolSize;
     if (!g_pool.initialized) {
         g_pool.width = width;
         g_pool.height = height;
+        g_pool.count = count;
         g_pool.initialized = true;
-    } else if (g_pool.width != width || g_pool.height != height) {
+    } else if (g_pool.width != width || g_pool.height != height ||
+               g_pool.count != count) {
         // The helper is serial, so no request can be using the old pool here.
-        // Rebuild instead of staying alive-but-broken for the rest of the boot.
-        LOGI("geometry changed %ux%u -> %ux%u; rebuilding output pool",
-             g_pool.width, g_pool.height, width, height);
+        // Raw-target HWC requests need only one backing: the returned handle is
+        // an acknowledgement and the vendor fd is the real commit destination.
+        // Standalone/non-raw clients retain the original four-buffer pool.
+        LOGI("pool changed %ux%u/%u -> %ux%u/%u; rebuilding output pool",
+             g_pool.width, g_pool.height, g_pool.count, width, height, count);
         release_pool();
         g_pool.width = width;
         g_pool.height = height;
+        g_pool.count = count;
         g_pool.initialized = true;
     }
 
@@ -879,9 +901,9 @@ int ensure_pool(uint32_t width, uint32_t height) {
 
     int last_error = ENOMEM;
     for (uint64_t usage : usages) {
-        AHardwareBuffer* allocated[kPoolSize]{};
+        AHardwareBuffer* allocated[kMaxPoolSize]{};
         bool ok = true;
-        for (uint32_t i = 0; i < kPoolSize; ++i) {
+        for (uint32_t i = 0; i < count; ++i) {
             AHardwareBuffer_Desc desc{};
             desc.width = width;
             desc.height = height;
@@ -913,7 +935,7 @@ int ensure_pool(uint32_t width, uint32_t height) {
             continue;
         }
 
-        for (uint32_t i = 0; i < kPoolSize; ++i) {
+        for (uint32_t i = 0; i < count; ++i) {
             g_pool.buffers[i] = allocated[i];
             g_pool.output_images[i] = EGL_NO_IMAGE_KHR;
             g_pool.output_textures[i] = 0;
@@ -922,8 +944,8 @@ int ensure_pool(uint32_t width, uint32_t height) {
         g_pool.usage = usage;
         AHardwareBuffer_Desc got{};
         AHardwareBuffer_describe(g_pool.buffers[0], &got);
-        LOGI("RGBA gray-backing pool ready: 4 x %ux%u stride=%u gray_bytes=%zu "
-             "backing_bytes=%zu usage=0x%llx", width, height, got.stride,
+        LOGI("RGBA gray-backing pool ready: %u x %ux%u stride=%u gray_bytes=%zu "
+             "backing_bytes=%zu usage=0x%llx", count, width, height, got.stride,
              static_cast<size_t>(width) * height,
              static_cast<size_t>(got.stride) * 4 * got.height,
              static_cast<unsigned long long>(usage));
@@ -963,7 +985,7 @@ struct ScopedFd {
     }
 };
 
-constexpr size_t kInputCacheSize = 4;
+constexpr size_t kInputCacheSize = 2;
 struct InputCacheEntry {
     bool valid = false;
     dev_t dev = 0;
@@ -1206,7 +1228,7 @@ int process_request(int client, const GrayRequest& request) {
     int result = 0;
 
     ScopedFd raw_target;
-    if (request.reserved == 1) {
+    if ((request.reserved & kGrayFlagRawOutput) != 0) {
         raw_target.value = receive_raw_target_fd(client);
         if (raw_target.value < 0) {
             return request_failure(client, STATUS_RAW_TARGET, errno,
@@ -1224,7 +1246,9 @@ int process_request(int client, const GrayRequest& request) {
                                "input is not matching single-layer RGBA8888");
     }
 
-    result = ensure_pool(request.width, request.height);
+    result = ensure_pool(request.width, request.height,
+                         (request.reserved & kGrayFlagRawOutput) != 0
+                                 ? kRawPoolSize : kMaxPoolSize);
     if (result != 0) {
         const GrayStatus status = result == -EINVAL ? STATUS_GEOMETRY_MISMATCH
                                                     : STATUS_ALLOCATE;
@@ -1303,7 +1327,7 @@ int process_request(int client, const GrayRequest& request) {
                              request.width, request.height);
                 }
             } else {
-                g_pool.next = (output_index + 1) % kPoolSize;
+                g_pool.next = (output_index + 1) % g_pool.count;
             }
             return 0;
         }
@@ -1383,7 +1407,7 @@ int process_request(int client, const GrayRequest& request) {
         g_accum_height = request.height;
         g_accum_onebit = (uint8_t)request.onebit;
     } else {
-        g_pool.next = (output_index + 1) % kPoolSize;
+        g_pool.next = (output_index + 1) % g_pool.count;
     }
     LOGD("converted %ux%u onebit=%u partial=%d input_stride=%u output_pitch=%u backing_stride=%u",
          request.width, request.height, request.onebit, partial ? 1u : 0u,
@@ -1401,7 +1425,7 @@ int handle_client(int client) {
         return request_failure(client, STATUS_PROTOCOL, EMSGSIZE, "bad request packet size");
     }
     if (request.magic != kRequestMagic || request.version != kProtocolVersion ||
-        request.onebit > 1 || request.reserved > 1 ||
+        request.onebit > 1 || (request.reserved & ~kGrayFlagsMask) != 0 ||
         !valid_geometry(request.width, request.height)) {
         return request_failure(client, STATUS_PROTOCOL, EINVAL, "invalid GrayRequest");
     }
@@ -1411,10 +1435,11 @@ int handle_client(int client) {
                             request.right != UINT32_MAX || request.bottom != UINT32_MAX;
     uint32_t left, top, right, bottom;
     if ((!full_damage && !any_damage) ||
-        (any_damage && (request.reserved != 1 ||
+        (any_damage && ((request.reserved & kGrayFlagRawOutput) == 0 ||
                        !request_damage(request, &left, &top, &right, &bottom)))) {
         return request_failure(client, STATUS_PROTOCOL, EINVAL, "invalid damage rectangle");
     }
+    if ((request.reserved & kGrayFlagResetEgl) != 0) reset_egl_after_wake();
     return process_request(client, request);
 }
 
@@ -1543,7 +1568,7 @@ int run_connect_mode(const char* name, bool once) {
     // frame. Do them before the first request so the 150 ms HWC budget is not
     // spent on initialization.
     if (ensure_egl() == 0) {
-        const int warm = ensure_pool(1440, 720);
+        const int warm = ensure_pool(1440, 720, kRawPoolSize);
         LOGI("gray_helper warmup: egl=ok pool=%d", warm);
     } else {
         LOGE("gray_helper warmup: EGL initialization failed");

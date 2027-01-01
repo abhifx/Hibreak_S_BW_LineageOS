@@ -1,11 +1,7 @@
 #!/system/bin/sh
-echo $$ > /data/local/tmp/hwc_fs16_gamma_watch.pid
-# Runtime mode-aware tone for the patched SF shader:
-#   - fast modes (Fast/Extreme/Hyper/A2) keep raw linear luma: gamma16 = 100
-#   - 16-level smoothed modes (Regal 180, HD 256 2147483825, HD 177, CLEAN 176)
-#     use gamma16 = debug.sf.eink.fs_gamma_x100 (default 100 = identity/linear
-#     so the 16-level test bars are not crushed; >100 adds contrast if wanted).
-# The script also keeps the endpoint clip fixed in the shader (1.5% luma).
+# Escape parent service cgroup (hbdebug oneshot exits after 240s and init reaps its cgroup)
+echo $$ > /sys/fs/cgroup/cgroup.procs 2>/dev/null || true
+echo $$ > /data/local/eink_persist/gamma-watch.pid
 while true; do
     m=$(getprop vendor.xrz.global_refresh_mode)
     case "$m" in
@@ -20,5 +16,9 @@ while true; do
     if [ "$(getprop debug.sf.eink.gamma16_x100)" != "$want" ]; then
         setprop debug.sf.eink.gamma16_x100 "$want"
     fi
-    sleep 0.01
+    # Guard the FS16 settle pipeline against SF/ROM init resets.
+    [ "$(getprop vendor.xrz.hibreak_eink_bleach)" != "235" ] && setprop vendor.xrz.hibreak_eink_bleach 235
+    [ "$(getprop debug.sf.eink.white16_x1000)" != "985" ] && setprop debug.sf.eink.white16_x1000 985
+    [ "$(getprop debug.sf.eink_kernel_dither)" != "0" ] && setprop debug.sf.eink_kernel_dither 0
+    sleep 0.5
 done

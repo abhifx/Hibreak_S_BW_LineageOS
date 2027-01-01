@@ -147,6 +147,14 @@ if [ "$snapshot" != 0 ]; then
     adb shell "printf '%s=%s\n' '$key' '$value' >> $D/props-before.env"
   done
 fi
+# Append newly introduced keys even when an older deploy already created the
+# snapshot, so -Revert still restores the performance profile.
+for key in persist.sys.phh.touch_hint debug.hwui.renderer; do
+  if ! adb shell "grep -q '^$key=' $D/props-before.env"; then
+    value=$(adb shell "getprop $key" | tr -d '\r')
+    adb shell "printf '%s=%s\n' '$key' '$value' >> $D/props-before.env"
+  fi
+done
 
 set_prop() { adb shell setprop "vendor.debug.hwc.shim.$1" "$2"; }
 for kv in "${base[@]}" "${knobs[@]}"; do
@@ -157,6 +165,10 @@ adb shell setprop vendor.xrz.hwc_idle 1
 adb shell setprop vendor.xrz.auto_clean_enabled 1
 adb shell setprop vendor.xrz.anti_flicker_enabled 1
 adb shell setprop debug.sf.luma_sampling 0
+# Interaction-only CPU boost and lower-overhead app rendering. APP_ROTATE
+# expires after the touch/fling window; it does not pin idle clocks.
+adb shell setprop persist.sys.phh.touch_hint rotate
+adb shell setprop debug.hwui.renderer skiavk
 echo "knobs  : ${base[*]} ${knobs[*]:-}"
 
 adb push "$shim" "$D/hwcshim.mt6765.so" >/dev/null
@@ -177,6 +189,7 @@ for key in vendor.xrz.disable_eink_vsync vendor.xrz.hwc_idle \
   adb shell "printf '%s=%s\n' '$key' '$value' >> $D/persist.env"
 done
 adb shell "printf '%s\n' 'debug.sf.luma_sampling=0' >> $D/persist.env"
+adb shell "printf '%s\n' 'persist.sys.phh.touch_hint=rotate' 'debug.hwui.renderer=skiavk' >> $D/persist.env"
 adb shell "printf '%s\n' variant > $D/persist.layout; printf '%s\n' '$watchdog' > $D/persist.watchdog; rm -f $D/persist.disabled $D/persist.boot"
 
 adb shell "pkill -f '[h]wc-shim-mt6765/helper-watchdog.sh' 2>/dev/null; pkill gray_helper 2>/dev/null; pkill -9 gray_helper 2>/dev/null; true"

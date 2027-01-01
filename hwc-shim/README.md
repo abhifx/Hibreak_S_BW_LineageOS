@@ -172,7 +172,7 @@ adb shell dumpsys SurfaceFlinger | grep -A8 hwcshim
   reached ~280 MB with ~2.62 GB `MemAvailable`.
 - E-ink Center's `Root.run`, frontlight writes, and touch-node lookup now share
   the persistent root shell rather than spawning new root processes.
-- Boot/provisioning reclaim empty cgroups and retain the current Home app. They
+- Boot/provisioning reclaim empty cgroups and retain Katapult/BookLauncher. They
   no longer automatically disable GMS/GSF/Vending or force-stop TrebleApp/Launcher3.
 - The exact vendor destination is resolved from the output `GraphicBuffer` during
   `lock(usage=0x30)` for the active job, not guessed from rotating pool pointers.
@@ -183,6 +183,9 @@ adb shell dumpsys SurfaceFlinger | grep -A8 hwcshim
   across accessibility reconnects; three reconnect cycles retained one window.
   The legacy 64 dp three-button bar remains opt-in.
 - Full refresh restores the prior refresh mode after its one-shot GC16 request.
+- Display wake sets a one-shot helper EGL-reset flag. The first conversion after
+  wake recreates the PowerVR context and cached GLES2 resources, preventing a
+  stale physical-panel frame after the display power domain sleeps.
 - Final clean results: Fast 10 s **581 commits (58.1/s)**; Hyper 60 s **3523
   commits (58.72/s)**; post-recovery Hyper 10 s **588 (58.8/s)**; post-wake Hyper
   10 s **595 (59.5/s)**; final post-E-ink-Center Hyper 10 s **587 (58.7/s)**. All
@@ -269,19 +272,35 @@ damage, so there is no safe partial rectangle to use. `xproc_damage` therefore
 defaults to 0 and the production path remains full-frame. The opt-in code is kept
 for a future damage-capable SurfaceFlinger/HWC path.
 
-Perfetto tracing then identified two safe full-frame optimizations:
-`debug.sf.luma_sampling=0` removes unnecessary RegionSampling compositions, and a
-four-entry input cache eliminates repeated gralloc imports. The final 60 s Hyper
-soak reached 3593 commits (59.88/s) with zero fallbacks and flat memory/fd/RSS;
-post-reboot Hyper measured 598/10 s (59.8/s).
+Perfetto tracing then identified safe full-frame optimizations:
+`debug.sf.luma_sampling=0` removes unnecessary RegionSampling compositions, and an
+input cache eliminates repeated gralloc imports. The final 60 s Hyper soak reached
+3593 commits (59.88/s) with zero fallbacks and flat memory/fd/RSS; post-reboot Hyper
+measured 598/10 s (59.8/s).
+
+The 2026-11-28 performance pass added three reversible changes to the persisted
+profile:
+
+- `persist.sys.phh.touch_hint=rotate` uses TrebleDroid's MTK APP_ROTATE touch/fling
+  hint. It raises both clusters only during interaction and expires afterward;
+  repeated Settings A/B tests reduced jank from 6.9-10.4% to 1.6-2.1%.
+- `debug.hwui.renderer=skiavk` reduced Settings GPU time and frame tails in
+  repeated A/B tests. `apply.sh` sets properties before its deliberate zygote
+  restart, and boot persistence repeats that order after DSU boots.
+- The synchronous raw-target HWC path now uses one helper output backing instead
+  of four, and the input cache keeps two recent client targets instead of three.
+  The output-pool change reduced helper fds from 39 to 30; the two-entry cache
+  was selected after A/B testing because it kept CMA healthy without a frame-rate
+  regression. During a 45 s scroll soak, `CmaFree` stayed at 3444-3956 kB instead
+  of collapsing to near zero, with 1355 frames, 0.89% jank, 10 ms median, and
+  15 ms p90. No helper fallback, quarantine, recovery, crash, or PID change occurred.
 
 The helper uses an abstract socket, raw `GB01` input transfer, GLES2 packed-gray
-conversion, and a raw vendor-output fd (`HWO1` + `SCM_RIGHTS`). Four imported
-client targets are cached by dma-buf identity, eliminating repeated gralloc
-import/free work. The persisted profile also sets `debug.sf.luma_sampling=0`
-because brightness is manual; this removes SurfaceFlinger's extra RegionSampling
-compositions and reduces buffer pressure. Together these changes reduced helper
-conversion to ~11.1 ms and warm Settings 90th-percentile frames to ~30 ms.
+conversion, and a raw vendor-output fd (`HWO1` + `SCM_RIGHTS`). Standalone/non-raw
+clients retain the original four-output pool; only the HWC raw-target path uses
+one output because its returned handle is an acknowledgement, not the commit
+buffer. The input cache keeps two targets; this preserved smoothness in the
+45 s soak while avoiding another retained full-frame CMA reference.
 
 ### Boot persistence
 

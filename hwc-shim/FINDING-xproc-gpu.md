@@ -150,6 +150,52 @@ flat `SUnreclaim` ~281 MB, stable RSS/PIDs, and bounded fds/dma-bufs. Helper
 recovery and reboot persistence passed; post-reboot Hyper measured 598/10 s
 (59.8/s).
 
+## Interaction/rendering/CMA performance pass (2026-11-28)
+
+The connected device was booted into the TD A16 DSU and profiled with paired
+`gfxinfo` scroll runs, Perfetto, dma-buf/CMA samples, and a reboot persistence
+check. Three reversible changes are now part of `deploy.ps1` / `persist.env`:
+
+1. `persist.sys.phh.touch_hint=rotate` selects TrebleDroid's MTK APP_ROTATE hint.
+   The exact GSI `services.jar` contains the `IMtkPerf.perfCusLockHint` and legacy
+   `IMtkPower.mtkPowerHint` calls, and this phone's vendor exposes both 1.0/1.1
+   services. During touch/fling both clusters go to their maximums; about one
+   second after interaction they return to the normal 2068000/1244000 kHz floors.
+   Repeated Settings A/B runs reduced jank from 6.9-10.4% to 1.6-2.1% and p90 from
+   23-40 ms to 18-22 ms.
+2. `debug.hwui.renderer=skiavk` uses the vendor Vulkan driver. Repeated A/B runs
+   lowered Settings GPU time and frame tails; SystemUI and Katapult also reported
+   `Skia (Vulkan)` after a soft framework restart with no crash. `apply.sh` sets
+   this before its normal zygote restart, and boot persistence repeats that order.
+3. The helper's raw-target output pool is now one buffer instead of four, and its
+   input cache is two entries instead of four. The HWC raw path is synchronous
+   and closes the helper's returned acknowledgement handle before the next job,
+   so extra output backings only consumed CMA. Standalone/non-raw clients retain
+   the original four-output pool.
+
+The output-pool change reduced helper fds from 39 to 30. A direct A/B/B of two
+versus three input-cache entries showed that three had slightly lower short-run
+input latency but let CMA fall to 128 kB, while two kept several MB free with the
+same 10-18 ms frame range. The final two-entry 45 s Settings scroll soak kept
+`CmaFree` at 3444-3956 kB; 1355 frames had 0.89% jank, 10 ms median, 15 ms p90,
+and no helper fallback, quarantine, recovery, crash, or PID change. Persistence
+was re-deployed with this binary; SELinux stayed enforcing and the battery-first
+120 s timeout/stay-on policy was restored.
+
+A later sleep/wake audit found that the physical panel could retain an old frame
+while the framebuffer and HWC commits remained healthy. The vendor wakes with
+power mode `2` on this HWC. The shim now sends a one-shot EGL-reset flag on the
+first helper job after wake; the helper recreates its EGL/PBUFFER context, GLES2
+program, textures, framebuffers, and EGLImages. Two automated sleep/wake cycles
+logged the reset and kept the physical panel live. A 180-swipe Settings soak then
+rendered 1310 frames with 0.46% jank, 10 ms median, 14 ms p90, no fallback or PID
+change, and stable ~0.9 MB CMA during sampling.
+
+New helper SHA-256:
+`528e454278ef294814108ad94e7e585f4139ec7553d66dd33dc79d4a0b162f9b`.
+New HWC shim SHA-256:
+`df8bb96393443cc4b259d6a871b67a6757e0444fd5400fcfbfa47a414a75e2ad`.
+
 ## Earlier architecture
 
 Remove the vendor composer's uncached 4 MB RGBA staging copy without replacing

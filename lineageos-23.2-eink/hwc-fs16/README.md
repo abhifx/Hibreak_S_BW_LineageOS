@@ -1,5 +1,28 @@
 # HiBreak S vendor-HWC error-diffusion smoothing (HiBreak Pro `imageSmoothing`, serpentine FS)
 
+> **Update 2027-01-01 (final):** SF `surfaceflinger.sf16_cont_only.bin`
+> (`257e6dd7…`, compact continuous-luma Shader 2 — no edge snapping/stroke
+> push, endpoint/white16 clip only) feeds HWC
+> `hwcomposer.mt6765.fs16_optionA.so` (`28dec5cd…`), and lib
+> `libimage_process.coldither_v3.so` (`f561c439…`). Quality modes
+> `b0/b1/b4/4` run continuous luma → HWC full-frame FS16 → kernel no dither
+> (`global_dither=5`); active motion stays 1-bit/full edge-aware Shader 1.
+> Edge-snap front ends were rejected for photo smearing; earlier toe001 wClip
+> notes below are superseded. `coldither_v3` replaces the
+> 8-strip/jitter worker with a full-frame tiled serpentine Floyd–Steinberg
+> worker (first strip task processes the whole `stride/4 = 1440`-row frame,
+> single-channel luma `(38R+75G+15B)>>7`, round-to-nearest, pure black/white
+> endpoint lock, no threshold jitter). Runtime props: `white16_x1000=985`
+> (clips `#FCFCFC`+ to pure white, preserves highlights below 252),
+> `vendor.xrz.hibreak_eink_bleach=235`, **`debug.sf.eink_kernel_dither=0`
+> (`global_dither=5`)**, and HD 256 resting mode `vendor.xrz.global_refresh_mode=2147483825`.
+> Measured HWC smoothing 36–45 ms/frame; active motion stays 1-bit/60 fps.
+> See `../CURRENT-2027-01-01.md` for the full verified pipeline,
+> measurements, hashes and the `global_dither=5` finding. The notes below
+> describe the earlier 2026-12-25 `fs16` snapshot; in particular,
+> `global_dither=0` causes the kernel's GC16-clean-after-fast path to
+> re-dither the settle frame to 1-bit even when HWC logs `dither=5`.
+
 Date: 2026-12-25. Target: HiBreak S `B531D1W2GFSA006000183`, LineageOS 23.2
 device build `HIBREAK-LOS23.2-20261213.9`.
 

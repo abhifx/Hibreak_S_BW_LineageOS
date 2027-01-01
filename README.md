@@ -24,7 +24,7 @@ Download `v1.1.0` from
 [GitHub Releases](https://github.com/abhifx/Hibreak_S_BW_GSI/releases/tag/v1.1.0):
 
 - `system-td-arm64-vanilla.img.gz` — verified vanilla TD Android 16 GSI
-- `eink-center.apk` — E-ink Center 0.3.5
+- `eink-center.apk` — E-ink Center 0.3.6
 - `su-stub.apk` — root grant stub for E-ink Center
 - `einkui.apk` — light two-ink SystemUI shade plugin
 - `SHA256SUMS.txt`

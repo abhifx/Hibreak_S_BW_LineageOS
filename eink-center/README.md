@@ -69,7 +69,7 @@ enabled it keep that choice. The panel does not depend on the bubble:
 - The daemon reaps empty Android per-PID cgroup2 directories on boot, screen
   transitions and throttled input pulses. Removing 1,011 stale directories freed
   about 976 MB of `SUnreclaim` in the same boot; no live process group is removed.
-- Boot and provisioning reclaim empty cgroups and retain the current Home app.
+- Boot and provisioning reclaim empty cgroups and retain Katapult/BookLauncher.
   They no longer automatically disable GMS/GSF/Vending or stop TrebleApp/Launcher3.
 - The exact-vendor-destination HWC helper now keeps `mtk_commit`'s fd unchanged,
   uses a persistent socket and cached GPU output resources, and releases ION
@@ -210,15 +210,15 @@ adb push tools/enable-eink-accessibility.sh /data/local/tmp/
 adb shell sh /data/local/tmp/enable-eink-accessibility.sh
 ```
 
-The stub has no launcher UI. The enable script preserves the current Home app
-and any other enabled accessibility services.
+The stub has no launcher UI. The enable script preserves BookLauncher and any
+other enabled accessibility services.
 
 ## Performance and cleanup
 
 With the reversible HWC/GPU-helper deployment:
 
 ```powershell
-pwsh -File hwc-shim/deploy.ps1 `
+pwsh -File build/hwc-shim-mt6765/deploy.ps1 `
   -Fast 0 -Xproc 1 -XprocVendor 1 -HelperOnebit 0 -Mode -1 `
   -Nofence 0 -EinkVsync 1 -Log 1 -LogEvery 60 -Watchdog 90
 ```
@@ -240,7 +240,10 @@ physical commit, waveform selection, touch handling, and ghost cleanup.
 E-ink Center 0.3.5 adds an optional **Sleep wallpaper** switch under Lock
 wallpapers. It uses the next image from `Pictures/EinkWallpapers` and shows it as
 a non-touchable accessibility overlay shortly before the screen timeout expires.
-The overlay is removed on wake or any new touch/key input.
+The overlay is removed on wake or any new touch/key input. Version 0.3.6 adds a
+bounded watchdog so a missed wake callback cannot leave the opaque overlay over
+an awake device; the intended pre-sleep image is still allowed to remain on the
+bistable panel after display sleep.
 
 The countdown uses PowerManagerService's actual last-user-activity time, honors
 the configured screen timeout, and skips apps holding a screen-bright wake lock.

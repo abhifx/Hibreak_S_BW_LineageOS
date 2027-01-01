@@ -1,6 +1,6 @@
 # HANDOFF — HiBreak MT6765 / TD Android 16 GSI
 
-Last updated: **2026-11-27**
+Last updated: **2026-11-28**
 
 ## Result
 
@@ -10,22 +10,25 @@ zero fallbacks, quarantines, crashes, or ANRs.
 
 Deployed source hashes:
 
-- HWC shim: `6e9feea083cee84ee17218886fdfccdf69e089ee440c4019cd920db917aff3d8`
-- GPU helper: `f30590ad7da965e714e8ae2ce694cf42190f3d41a7bbc901bc674324113a50cb`
-- E-ink Center 0.3.5 APK: `766a3d5c0659e9d8d639a4a16e6d6a03aa111cd405f6cb1974e4542b31a18bf9`
+- HWC shim: `df8bb96393443cc4b259d6a871b67a6757e0444fd5400fcfbfa47a414a75e2ad`
+- GPU helper: `528e454278ef294814108ad94e7e585f4139ec7553d66dd33dc79d4a0b162f9b`
+- E-ink Center 0.3.6 APK: `2dcccaa9e1daf62b4eb3b7c22c97a8646147fd47041f34d4150525657b91325d`
 
 ## Current device state
 
 - TD Android 16 GSI runs as a persistent DSU.
 - The HWC/helper overlay is mounted and re-applied automatically after boot.
 - Original SurfaceFlinger remains installed.
-- Katapult is the only Home app; Launcher3 remains only as the hidden
+- Ink Launcher 0.1.7 is Home; Launcher3 remains only as the hidden
   Recents/quickstep provider.
 - Battery-first mode: AOD off, normal doze enabled, 120-second screen timeout.
 - `debug.sf.luma_sampling=0` and `xproc_damage=0` are persisted.
 - E-ink Center's sleep wallpaper is enabled. It shows the next image from
   `Pictures/EinkWallpapers` before timeout or physical power-button sleep, then
-  removes itself on wake/new input.
+  removes itself on wake/new input. Version 0.3.6 adds a bounded watchdog so a
+  missed wake callback cannot leave the opaque overlay over an awake device.
+- The HWC shim resets the helper's EGL/PBUFFER resources once on the first job
+  after display wake, preventing stale physical-panel frames after sleep.
 - Touch/double-tap wake is not supported by the kernel/driver; use the power
   button.
 
@@ -39,7 +42,7 @@ pwsh -File hwc-shim/deploy.ps1 `
   -Nofence 0 -EinkVsync 1 -Log 1 -LogEvery 60 -Watchdog 90
 ```
 
-The helper caches four imported client targets by dma-buf identity. The 60 s Hyper
+The helper caches two imported client targets by dma-buf identity. The 60 s Hyper
 soak reached 3593 commits (59.88/s) with stable RSS/PIDs, flat `SUnreclaim` near
 281 MB, and bounded fds/dma-bufs. Helper kill/recovery passed in 4 seconds without
 restarting the composer. HD 256/Regal bypass the helper.

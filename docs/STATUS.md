@@ -41,11 +41,14 @@ leave the physical panel frozen. Use `-XprocVendor 1`.
 
 ## E-ink Center and sleep
 
-E-ink Center 0.3.5 adds per-app modes, extra-button actions, lock-wallpaper
+E-ink Center 0.3.6 includes per-app modes, extra-button actions, lock-wallpaper
 cycling, dual frontlight control, and an optional one-shot sleep wallpaper. The
 sleep frame appears before timeout or physical power-button sleep, is cancelled
-by new input, and is skipped for screen-bright wake locks. AOD remains off and the
-device enters normal deep doze.
+by new input, and is skipped for screen-bright wake locks. A bounded watchdog
+removes the opaque overlay if a missed wake callback would otherwise leave it over
+an awake device. The HWC shim also resets the GPU helper's EGL resources on the
+first conversion after display wake. AOD remains off and the device enters normal
+deep doze.
 
 Touch/double-tap wake is unsupported by this kernel/driver; use the power button.
 

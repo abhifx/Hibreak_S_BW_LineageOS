@@ -472,6 +472,8 @@ static_assert(sizeof(GrayRequest) == 40, "GrayRequest wire size changed");
 static constexpr uint32_t kGrayMagic = 0x31475748;       // 'HWG1' little-endian
 static constexpr uint32_t kGrayErrorMagic = 0x31455748;  // 'HWE1' little-endian
 static constexpr uint32_t kGbMagic = 0x47423031;         // AArch64 'GB01' multi-character literal
+static constexpr uint32_t kGrayFlagRawOutput = 1u;
+static constexpr uint32_t kGrayFlagResetEgl = 2u;
 static int g_ctsrc;                   // 1 = convert from the client target, not the staging buffer
 static int g_ownbuf;                  // 1 = fast path commits our own ION gray buffer
 static int g_ctprobe;                 // 1 = time the mapper against the raw mmap (read-only)
@@ -615,6 +617,7 @@ static void ob_sync(int fd, bool start) {
 
 static int g_fast_active;             // atomic: drop the vendor's commits (we own the panel)
 static int g_power_on = 1;
+static bool g_helper_reset_pending = false; // atomic: reset helper EGL on first job after wake
 static pthread_mutex_t g_commit_lock = PTHREAD_MUTEX_INITIALIZER;   // one ioctl at a time
 static uint64_t g_last_fast_ns, g_last_vend_ns;
 static uint32_t g_last_vendor_dither = 0xffffffff;
@@ -1720,6 +1723,7 @@ static int xproc_convert(const CtSnap& s, uint32_t mode, int* out_stride, bool r
     GrayRequest request{};
     Rect d = damage;
     bool partial = false;
+    const bool reset_helper_egl = __atomic_load_n(&g_helper_reset_pending, __ATOMIC_RELAXED);
 
     pthread_mutex_lock(&g_xproc_lock);
     if (!xproc_accept_locked()) goto done;
@@ -1755,7 +1759,8 @@ static int xproc_convert(const CtSnap& s, uint32_t mode, int* out_stride, bool r
     request.width = (uint32_t)s.w;
     request.height = (uint32_t)s.h;
     request.onebit = g_helper_onebit ? 1u : 0u;
-    request.reserved = raw_output ? 1u : 0u;
+    request.reserved = (raw_output ? kGrayFlagRawOutput : 0u) |
+                       (reset_helper_egl ? kGrayFlagResetEgl : 0u);
     request.left = partial ? (uint32_t)d.l : UINT32_MAX;
     request.top = partial ? (uint32_t)d.t : UINT32_MAX;
     request.right = partial ? (uint32_t)d.r : UINT32_MAX;
@@ -1816,6 +1821,9 @@ done:
                  consecutive);
     } else {
         g_xproc_consec_fails = 0;
+        if (reset_helper_egl) {
+            __atomic_store_n(&g_helper_reset_pending, false, __ATOMIC_RELAXED);
+        }
         __atomic_store_n(&g_xproc_last_success_ns, now_ns(), __ATOMIC_RELAXED);
         __atomic_store_n(&g_xproc_retry_after_ns, 0, __ATOMIC_RELAXED);
         if (g_helper_recovery_set) {
@@ -2360,7 +2368,14 @@ static int32_t hook_setPowerMode(hwc2_device_t* dev, hwc2_display_t display, int
     // 0 OFF, 1 DOZE, 2 DOZE_SUSPEND, 3 ON. While the panel is off the vendor owns
     // the shutdown path (it may commit the last frame); fast mode resumes on ON.
     g_power_on = (mode == 3);
-    if (!g_power_on) __atomic_store_n(&g_fast_active, 0, __ATOMIC_RELAXED);
+    if (mode == 2 || mode == 3) {
+        // This vendor wakes with mode 2; accept HWC2's documented ON mode 3 too.
+        // PowerVR may discard the helper's pbuffer context while the panel is
+        // off. Reset it once on the first conversion after wake.
+        __atomic_store_n(&g_helper_reset_pending, true, __ATOMIC_RELAXED);
+    } else {
+        __atomic_store_n(&g_fast_active, 0, __ATOMIC_RELAXED);
+    }
     if (g_log >= 1) LOGI("setPowerMode mode=%d power_on=%d", mode, g_power_on);
     return e;
 }

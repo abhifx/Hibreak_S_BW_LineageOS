@@ -58,6 +58,7 @@ public class EinkAccessibilityService extends AccessibilityService {
     private static final long LONG_MS = 700;
     private static final long SLEEP_LEAD_MS = 1800;
     private static final long SLEEP_STALE_MS = 3500;
+    private static final long SLEEP_WALLPAPER_WATCHDOG_MS = 1000;
     private static final String LM = "/sys/devices/platform/*/i2c-*/2-0036/lm3630a_";
 
     private static volatile EinkAccessibilityService instance;
@@ -75,6 +76,7 @@ public class EinkAccessibilityService extends AccessibilityService {
     private final Runnable userActivityPosted = this::onUserActivityPosted;
     private final Runnable sleepCountdown = this::onSleepCountdown;
     private final Runnable sleepStaleCheck = this::onSleepStaleCheck;
+    private final Runnable sleepWallpaperWatchdog = this::onSleepWallpaperWatchdog;
     private long lastUserActivity = SystemClock.elapsedRealtime();
     private long sleepGeneration;
 
@@ -87,6 +89,7 @@ public class EinkAccessibilityService extends AccessibilityService {
     private View sleepWallpaper;
     private Bitmap pendingSleepWallpaper;
     private Bitmap shownSleepWallpaper;
+    private long sleepWallpaperShownAt;
     private TextView navBarToggle;
     private TextView bubbleMode;
     private View panel;
@@ -229,6 +232,7 @@ public class EinkAccessibilityService extends AccessibilityService {
         instance = this;
         // A previous service instance may have left an accessibility overlay
         // behind. Remove that owned view before this instance publishes its own.
+        removeSleepWallpaper();
         removeNavBar(true);
         shadeOpen = isShadeOpen();
         // Per-app profiles must let the vendor/HWC choose the live waveform.
@@ -596,6 +600,25 @@ public class EinkAccessibilityService extends AccessibilityService {
         }
     }
 
+    /**
+     * A SCREEN_ON broadcast can be missed while the service main thread is
+     * blocked. Keep a bounded watchdog while the opaque overlay is attached so
+     * it cannot cover an awake device indefinitely. The grace period preserves
+     * the intentional pre-timeout wallpaper shown just before display sleep.
+     */
+    private void onSleepWallpaperWatchdog() {
+        if (destroyed || sleepWallpaper == null) return;
+        PowerManager pm = getSystemService(PowerManager.class);
+        boolean stale = SystemClock.elapsedRealtime() - sleepWallpaperShownAt
+                >= SLEEP_STALE_MS;
+        if (!sleepWallpaper.isAttachedToWindow()
+                || (stale && pm != null && pm.isInteractive())) {
+            removeSleepWallpaper();
+            return;
+        }
+        main.postDelayed(sleepWallpaperWatchdog, SLEEP_WALLPAPER_WATCHDOG_MS);
+    }
+
     private void prepareSleepWallpaper() {
         if (destroyed || !ProfileStore.sleepWallpaperEnabled(this)) return;
         PowerManager pm = getSystemService(PowerManager.class);
@@ -665,6 +688,9 @@ public class EinkAccessibilityService extends AccessibilityService {
         try {
             windowManager.addView(view, params);
             sleepWallpaper = view;
+            sleepWallpaperShownAt = SystemClock.elapsedRealtime();
+            main.removeCallbacks(sleepWallpaperWatchdog);
+            main.postDelayed(sleepWallpaperWatchdog, SLEEP_WALLPAPER_WATCHDOG_MS);
             android.util.Log.i("EinkCenter", "sleep wallpaper shown bitmap="
                     + (shownSleepWallpaper != null));
         } catch (RuntimeException e) {
@@ -677,6 +703,8 @@ public class EinkAccessibilityService extends AccessibilityService {
     }
 
     private void removeSleepWallpaper() {
+        main.removeCallbacks(sleepWallpaperWatchdog);
+        sleepWallpaperShownAt = 0;
         View old = sleepWallpaper;
         WindowManager manager = windowManager;
         sleepWallpaper = null;
