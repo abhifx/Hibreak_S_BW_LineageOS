@@ -3,7 +3,7 @@ STORE=/data/local/eink_persist
 PAY="$STORE/payloads"
 MNT="$STORE/mnt"
 exec >"$STORE/post.log" 2>&1
-echo "=== post-props (fs16_optionA+sf16_cont_only_syncprop+fs_v3) ctx=$(cat /proc/self/attr/current 2>/dev/null) uptime=$(cat /proc/uptime) ==="
+echo "=== post-props (direct16+sd16_direct+fs_v3 idle) ctx=$(cat /proc/self/attr/current 2>/dev/null) uptime=$(cat /proc/uptime) ==="
 
 n=0
 while [ "$(getprop sys.boot_completed)" != "1" ] && [ "$n" -lt 240 ]; do
@@ -13,12 +13,12 @@ done
 echo "boot_completed=$(getprop sys.boot_completed) waited=${n}s"
 sleep 3
 
-HWC_SRC="$PAY/hwcomposer.mt6765.fs16_optionA.so"
+HWC_SRC="$PAY/hwcomposer.mt6765.direct16.so"
 LIB_SRC="$PAY/libimage_process.coldither_v3.so"
-SF_SRC="$PAY/surfaceflinger.sf16_cont_only_syncprop.bin"
-HWC_SHA="28dec5cd697b204f5cf7b2b9b1b30c651f3b731be3f34ba76c026a57068877d7"
+SF_SRC="$PAY/surfaceflinger.sd16_direct.bin"
+HWC_SHA="dccd632f680b788dd0ed784afea27f573ee20f21510352205a48017165ec003c"
 LIB_SHA="f561c4393b8193e6d8eb40b93d221e11bb94c3a7e2e0ffaf86d3b56422660b0a"
-SF_SHA="817620e4641527c173b8c63206dfbf3568082d7ea5dcf3cc7c1b9d69acf528f2"
+SF_SHA="c9c47162e26829d33e4c21d504b8568cf480c4865ec22098637aa5022a7057f7"
 
 sha_ok() {
     [ -f "$1" ] && [ "$(sha256sum "$1" | awk '{print $1}')" = "$2" ]
@@ -83,10 +83,10 @@ setprop debug.sf.eink_sleep.mode 177
 setprop debug.sf.eink_sleep.clean 4
 setprop debug.sf.eink_sleep.wake_mode 4
 
-# Critical for FS16 settle correctness:
-# - kernel_dither=0 -> global_dither=5 (no kernel dither). With global_dither=0 the
-#   kernel's GC16-clean-after-fast path re-dithers the HWC FS16 frame to 1-bit
-#   despite HWC dither=5; global_dither=5 lets the 16-level FS16 output through.
+# Critical for direct 16-level correctness:
+# - kernel_dither=0 -> global_dither=5 (no kernel dither). The SF shaders now emit
+#   exact 16-level values (0,17,...,255) and direct16 HWC bypasses imageSmoothing;
+#   global_dither=5 keeps the kernel from re-dithering/Atkinson-converting them.
 # - auto_clean_enabled=1 -> clean_a2=1 (stock automatic fast-mode ghosting cleanup).
 setprop debug.sf.eink_kernel_dither 0
 setprop vendor.xrz.auto_clean_enabled 1
@@ -131,8 +131,10 @@ setprop debug.sf.eink.fast_greys 1
 setprop debug.sf.eink.fast_full 1
 setprop debug.sf.eink_kernel_dither 0
 setprop vendor.xrz.hibreak_eink_bleach 235
-# HD 256 (0x800000B1) resting mode: full-frame Floyd-Steinberg 16-level settle/idle.
-# EinkMotion still switches to Hyper (183 / 0xb7) for 60 fps motion and back.
+# HD 256 (0x800000B1) resting mode: direct quantized 16-level settle/idle
+# (no HWC imageSmoothing, no Floyd-Steinberg dither). EinkMotion switches to
+# Hyper (183 / 0xb7) for fast motion and back; SF's A2/Hyper shaders are also
+# quantized to the same 16 levels.
 setprop vendor.xrz.global_refresh_mode 2147483825
 
 # Speaker protection: MTK HAL PlaybackACF speaker path uses a 200 Hz 2nd-order

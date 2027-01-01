@@ -9,22 +9,15 @@ stock Android 14 vendor.
 See **[CURRENT-2027-01-01.md](CURRENT-2027-01-01.md)** for the full verified
 state, measurements and file hashes. Summary:
 
-- **Final pipeline:** SF continuous luma (no edge processing) → HWC
-  full-frame serpentine Floyd–Steinberg 16-level (`libimage_process.coldither_v3.so`)
-  → kernel no dither (`global_dither=5`). Crisp text/UI and smooth photos
-  without the smearing/painting effect of edge-snap front ends.
-- SF `surfaceflinger.sf16_cont_only_syncprop.bin` (`817620e4...`): Shader 2 is a compact
-  continuous-luma pass-through (endpoint/white16 clip only, no neighbor taps);
-  Shader 1 remains the full edge-aware 1-bit shader for raw A2/legacy modes.
-  SF selects Shader 2 for `0xb0`/`0xb1`/`0xb4`/`0x84`/`0x4`, and with
-  `debug.sf.eink.fast_greys=1` also for Hyper motion (`0xb7`/`0x11`), making
-  active motion 4-bit (16-grey) instead of 1-bit.
-- HWC `hwcomposer.mt6765.fs16_optionA.so` (`28dec5cd...`) + lib
-  `libimage_process.coldither_v3.so` (`f561c439...`): full-frame serpentine
-  Floyd-Steinberg 16-level worker (no 8-strip seams, no threshold jitter,
-  single-channel luma, round-to-nearest, pure-black/white endpoint lock). HWC
-  smoothing enabled for `{b0,b1,b4,4}` only, `dither=5`; motion uses the
-  kernel's 16-grey fast path without HWC FS smoothing.
+- **Latest pipeline (direct 16-level, no dither/smoothing):** SF
+  `surfaceflinger.sd16_direct.bin` (`c9c47162...`) quantizes all e-ink shaders
+  directly to 16 levels (`0,17,...,255`, no noise/edge processing); HWC
+  `hwcomposer.mt6765.direct16.so` (`dccd632f...`) bypasses
+  `imageSmoothing`/Floyd-Steinberg (smoothing flag forced 0) and passes
+  `dither=5`; kernel `global_dither=5` leaves exact 16-level frames untouched.
+  Midtones snap to the nearest panel level (banding, e.g. 128->136) with no
+  grain or smoothing. The previous FS16 pipeline (SF continuous + HWC
+  `coldither_v3` + optionA) remains archived for rollback and docs below.
 - **`debug.sf.eink_kernel_dither=0` (`global_dither=5`)** is required: with
   `global_dither=0` the kernel's GC16-clean-after-fast path re-dithered the
   settle frame back to 1-bit (`0/240`) even though HWC requested `dither=5`.

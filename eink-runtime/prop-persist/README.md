@@ -13,8 +13,8 @@ verifies each SHA-256 before mounting and skips the mounts on mismatch):
 
 | file | SHA-256 |
 |---|---|
-| `surfaceflinger.sf16_cont_only_syncprop.bin` | `817620e4641527c173b8c63206dfbf3568082d7ea5dcf3cc7c1b9d69acf528f2` |
-| `hwcomposer.mt6765.fs16_optionA.so` | `28dec5cd697b204f5cf7b2b9b1b30c651f3b731be3f34ba76c026a57068877d7` |
+| `surfaceflinger.sd16_direct.bin` | `c9c47162e26829d33e4c21d504b8568cf480c4865ec22098637aa5022a7057f7` |
+| `hwcomposer.mt6765.direct16.so` | `dccd632f680b788dd0ed784afea27f573ee20f21510352205a48017165ec003c` |
 | `libimage_process.coldither_v3.so` | `f561c4393b8193e6d8eb40b93d221e11bb94c3a7e2e0ffaf86d3b56422660b0a` |
 
 The payloads are generated locally from stock device files; they are not
@@ -78,15 +78,15 @@ committed here. The overlays are described in `../hwc-fs16/README.md` and
 
 Why these values:
 
-- **Pipeline split:** active motion (Hyper `0xb7`/`0x11`) uses SF Shader 2
-  continuous luma with `debug.sf.eink.fast_greys=1` into the kernel's 16-level
-  waveform (4-bit fast motion; HWC smoothing remains disabled for motion).
-  Settle/clean/quality modes (`0xb0`, `0xb1`/`0x84`, `0xb4`, `0x4`) use SF
-  Shader 2 (continuous luma, white16 shoulder clip, black toe) + HWC
-  `coldither_v3` full-frame tiled serpentine Floyd-Steinberg to 16 levels (no
-  strip seams, no threshold jitter, pure-black/white endpoint lock) + kernel
-  `global_dither=5` (no kernel dither). Raw A2 (`0x10`) stays on the 1-bit
-  Shader 1 path.
+- **Pipeline split (direct16):** all SF e-ink shaders quantize directly to
+  the 16 panel levels (`0,17,...,255`) with no noise/edge processing. HWC
+  `direct16` bypasses `imageSmoothing` (smoothing flag 0) and passes `dither=5`
+  for `{b0,b1,b4,4}`; Hyper/A2 motion (`b7/0x11`) also uses SF's 16-level
+  quantizer with HWC smoothing off. `libimage_process.coldither_v3.so` stays
+  mounted but is not invoked. Kernel `global_dither=5` keeps the exact 16
+  levels from being re-dithered. Midtones snap to the nearest level (no
+  dither/smoothing; e.g. 128->136), which is the intended A2-like 16-level
+  behavior.
 - **`white16_x1000=985`:** measured on the HD highlight ramp: gray 252
   (`#FCFCFC`) and above clip to pure white, 251 stays FS16-dithered
   (79% 255 / 21% 238), and photo highlights below 252 keep detail. 905/910

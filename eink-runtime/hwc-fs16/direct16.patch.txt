@@ -1,0 +1,44 @@
+Direct 16-level (no dither / no HWC smoothing) pipeline - 2027-01-01
+====================================================================
+
+SF payload: surfaceflinger.sd16_direct.bin
+  SHA-256 c9c47162e26829d33e4c21d504b8568cf480c4865ec22098637aa5022a7057f7
+  Base: surfaceflinger.sf16_cont_only_syncprop.bin (817620e4...)
+  Replace all three NUL-terminated shader strings in place, space-padded to the
+  original slots (slot start = byte after previous NUL; string includes leading
+  "\n    "):
+
+  0x8eec0..0x907d1 (6417 bytes) Shader 0 (full/A2/Hyper/legacy)
+  0x907d2..0x90e69 (1687 bytes) Shader 1 (fast/legacy)
+  0x90e6a..0x91e88 (4126 bytes) Shader 2 (HD/quality modes)
+
+  Every shader outputs only exact 16-level grayscale:
+      q = floor(saturate(t) * 15.0 + 0.5)
+      v = q / 15.0              // 0, 17, 34, ..., 255 in 8-bit output
+  with l <= 0 -> black, l >= 0.985 -> white. No noise threshold, no edge
+  filter, no continuous luma. Keep the original uniform declarations and
+  reference them in a 0.0*(...) term so the SkSL uniform interface is
+  unchanged:
+    Shader 0: img noise r t1 t2 g0 g1 m0 m1 ms ms06 flatThresh c0 cmax
+              clight csolid bleach bleach1 crush crush06 gamma white strength
+              mtone knock lumaW lumaB
+    Shader 1: img noise bleach bleach1 crush crush06 gamma white lumaW lumaB
+    Shader 2: img noise gamma16 invSpan c0 cmax clight cdrop contourLo
+              contourHi edgeNoDither edgeTrim edgeTrimInv lumaW lumaB pv0..pv3
+  Shader 2 uses wc = clamp(1/max(invSpan,1),0.70,1.0) as the white clip and
+  pow(t,gamma16) like the previous compact shader.
+
+HWC payload: hwcomposer.mt6765.direct16.so
+  SHA-256 dccd632f680b788dd0ed784afea27f573ee20f21510352205a48017165ec003c
+  Base: hwcomposer.mt6765.fs16_optionA.so (28dec5cd...)
+  Single 4-byte patch:
+    0xee600: 88 2a 02 39  (strb w8,  [x20,#0x8a])
+         ->  9f 2a 02 39  (strb wzr, [x20,#0x8a])
+  optionA already sets CommitInfo.dither = 5 for modes {b0,b1,b4,4}; this
+  change zeroes the smoothing flag so HWC never invokes imageSmoothing /
+  colorDither (libimage_process). Kernel receives the SF 16-level frame
+  directly with no kernel dither (global_dither=5, kernel_dither=0).
+
+libimage_process.coldither_v3.so (f561c439...) stays bind-mounted for
+compatibility/rollback but direct16 never calls its colorDither worker.
+Old FS16 payloads are archived in /data/local/eink_persist/payloads_old/.
