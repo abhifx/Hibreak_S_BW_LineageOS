@@ -13,7 +13,7 @@ state, measurements and file hashes. Summary:
   full-frame serpentine Floyd–Steinberg 16-level (`libimage_process.coldither_v3.so`)
   → kernel no dither (`global_dither=5`). Crisp text/UI and smooth photos
   without the smearing/painting effect of edge-snap front ends.
-- SF `surfaceflinger.sf16_cont_only.bin` (`257e6dd7...`): Shader 2 is a compact
+- SF `surfaceflinger.sf16_cont_only_syncprop.bin` (`817620e4...`): Shader 2 is a compact
   continuous-luma pass-through (endpoint/white16 clip only, no neighbor taps);
   Shader 1 remains the full edge-aware 1-bit shader for active motion/fast
   modes. SF selects Shader 2 for `0xb0`/`0xb1`/`0xb4`/`0x84`/`0x4`.

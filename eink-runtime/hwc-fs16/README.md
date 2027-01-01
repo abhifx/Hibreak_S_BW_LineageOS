@@ -1,12 +1,15 @@
 # HiBreak S vendor-HWC error-diffusion smoothing (HiBreak Pro `imageSmoothing`, serpentine FS)
 
-> **Update 2027-01-01 (final):** SF `surfaceflinger.sf16_cont_only.bin`
-> (`257e6dd7…`, compact continuous-luma Shader 2 — no edge snapping/stroke
+> **Update 2027-01-01 (final):** SF `surfaceflinger.sf16_cont_only_syncprop.bin`
+> (`817620e4…`, compact continuous-luma Shader 2 — no edge snapping/stroke
 > push, endpoint/white16 clip only) feeds HWC
 > `hwcomposer.mt6765.fs16_optionA.so` (`28dec5cd…`), and lib
 > `libimage_process.coldither_v3.so` (`f561c439…`). Quality modes
 > `b0/b1/b4/4` run continuous luma → HWC full-frame FS16 → kernel no dither
 > (`global_dither=5`); active motion stays 1-bit/full edge-aware Shader 1.
+> `_syncprop` also makes SF reload global/force mode properties every pass so
+> Clear Ghosting mode 4 cannot race into 1-bit Shader 1 during motion
+> (`hwc-fs16/surfaceflinger.syncprop.patch.txt`).
 > Edge-snap front ends were rejected for photo smearing; earlier toe001 wClip
 > notes below are superseded. `coldither_v3` replaces the
 > 8-strip/jitter worker with a full-frame tiled serpentine Floyd–Steinberg

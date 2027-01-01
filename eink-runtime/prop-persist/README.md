@@ -13,7 +13,7 @@ verifies each SHA-256 before mounting and skips the mounts on mismatch):
 
 | file | SHA-256 |
 |---|---|
-| `surfaceflinger.sf16_cont_only.bin` | `257e6dd778c6670938cc82a6aadd07f3d83d867cbf84fb6d5f1f598f90f64b55` |
+| `surfaceflinger.sf16_cont_only_syncprop.bin` | `817620e4641527c173b8c63206dfbf3568082d7ea5dcf3cc7c1b9d69acf528f2` |
 | `hwcomposer.mt6765.fs16_optionA.so` | `28dec5cd697b204f5cf7b2b9b1b30c651f3b731be3f34ba76c026a57068877d7` |
 | `libimage_process.coldither_v3.so` | `f561c4393b8193e6d8eb40b93d221e11bb94c3a7e2e0ffaf86d3b56422660b0a` |
 
@@ -41,9 +41,10 @@ committed here. The overlays are described in `../hwc-fs16/README.md` and
      `debug.sf.eink.fs_gamma_x100=100`, `debug.sf.eink.gamma16_x100=100`,
      `debug.sf.eink.gamma_x100=100`, `debug.sf.eink.white16_x1000=985`,
      `debug.sf.eink.fast_greys=0`, `debug.sf.eink.fast_full=1`, `vendor.xrz.hibreak_eink_bleach=235`,
-     `debug.sf.eink.edge_trim_x1000=0`, `debug.sf.eink.edge_nodither=1`,
      `debug.sf.eink.contour=0`, `debug.hwui.eink_glyphs=0`,
      `vendor.xrz.hwc.image_smoothing_suppoort=1`,
+     `debug.sf.eink_sleep.mode=177`, `debug.sf.eink_sleep.clean=4`,
+     `debug.sf.eink_sleep.wake_mode=4`,
      `debug.sf.eink_kernel_dither=0` (`global_dither=5`),
      `vendor.xrz.auto_clean_enabled=1`, and `vendor.xrz.global_refresh_mode=2147483825`
      (HD 256 resting mode, re-applied after the boot GC16 kick);
@@ -51,10 +52,10 @@ committed here. The overlays are described in `../hwc-fs16/README.md` and
      `white16_x1000=985`, `fast_greys=0`, `kernel_dither=0` and
      `hibreak_eink_bleach=235` (SurfaceFlinger's startup resets bleach to 255);
    - installs the speaker high-pass override
-  `/data/vendor/audiohal/audio_param/PlaybackACF_AudioParam.xml` from
-  `/data/local/eink_persist/audio/PlaybackACF_AudioParam.xml` (see
-  `../audio-runtime/README.md`);
-- writes `anti_alias=1 1`, forces `global_dither=5` / `clean_a2=1`, disables
+     `/data/vendor/audiohal/audio_param/PlaybackACF_AudioParam.xml` from
+     `/data/local/eink_persist/audio/PlaybackACF_AudioParam.xml` (see
+     `../audio-runtime/README.md`);
+   - writes `anti_alias=1 1`, forces `global_dither=5` / `clean_a2=1`, disables
      the FocalTech double-tap gesture, starts `gamma-watch.sh`, and triggers one
      forced GC16 clean frame (`force_global_refresh_mode=4` + SF transaction
      1004) to clear boot ghosting;

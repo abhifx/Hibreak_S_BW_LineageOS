@@ -3,7 +3,7 @@ STORE=/data/local/eink_persist
 PAY="$STORE/payloads"
 MNT="$STORE/mnt"
 exec >"$STORE/post.log" 2>&1
-echo "=== post-props (fs16_optionA+sf16_cont_only+fs_v3) ctx=$(cat /proc/self/attr/current 2>/dev/null) uptime=$(cat /proc/uptime) ==="
+echo "=== post-props (fs16_optionA+sf16_cont_only_syncprop+fs_v3) ctx=$(cat /proc/self/attr/current 2>/dev/null) uptime=$(cat /proc/uptime) ==="
 
 n=0
 while [ "$(getprop sys.boot_completed)" != "1" ] && [ "$n" -lt 240 ]; do
@@ -15,10 +15,10 @@ sleep 3
 
 HWC_SRC="$PAY/hwcomposer.mt6765.fs16_optionA.so"
 LIB_SRC="$PAY/libimage_process.coldither_v3.so"
-SF_SRC="$PAY/surfaceflinger.sf16_cont_only.bin"
+SF_SRC="$PAY/surfaceflinger.sf16_cont_only_syncprop.bin"
 HWC_SHA="28dec5cd697b204f5cf7b2b9b1b30c651f3b731be3f34ba76c026a57068877d7"
 LIB_SHA="f561c4393b8193e6d8eb40b93d221e11bb94c3a7e2e0ffaf86d3b56422660b0a"
-SF_SHA="257e6dd778c6670938cc82a6aadd07f3d83d867cbf84fb6d5f1f598f90f64b55"
+SF_SHA="817620e4641527c173b8c63206dfbf3568082d7ea5dcf3cc7c1b9d69acf528f2"
 
 sha_ok() {
     [ -f "$1" ] && [ "$(sha256sum "$1" | awk '{print $1}')" = "$2" ]
@@ -69,17 +69,19 @@ setprop debug.sf.eink_render 3
 setprop debug.sf.eink_enhance 100
 setprop debug.sf.eink.fs_gamma_x100 100
 setprop debug.sf.eink.gamma16_x100 100
-setprop debug.sf.eink_gamma16_x100 100
 setprop debug.sf.eink.gamma_x100 100
-setprop debug.sf.eink_gamma_x100 100
 setprop debug.sf.eink.white16_x1000 985
 setprop debug.sf.eink.fast_greys 0
 setprop debug.sf.eink.fast_full 1
 setprop vendor.xrz.hibreak_eink_bleach 235
-setprop debug.sf.eink.edge_trim_x1000 0
-setprop debug.sf.eink.edge_nodither 1
 setprop debug.sf.eink.contour 0
 setprop debug.hwui.eink_glyphs 0
+
+# Sleep/wake frames also use the golden 16-level path: sleep image in HD (b1),
+# wake/unlock first picture in GC16 (mode 4) instead of fast 1-bit.
+setprop debug.sf.eink_sleep.mode 177
+setprop debug.sf.eink_sleep.clean 4
+setprop debug.sf.eink_sleep.wake_mode 4
 
 # Critical for FS16 settle correctness:
 # - kernel_dither=0 -> global_dither=5 (no kernel dither). With global_dither=0 the

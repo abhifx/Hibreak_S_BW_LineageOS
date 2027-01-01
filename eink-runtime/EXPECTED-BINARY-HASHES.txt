@@ -13,8 +13,11 @@ e6a739d90733e208150adf791fba3dac0a3de4fc9b586143263dc84a14dd3e53  libimage_proce
 
 Current verified 2027-01-01 final winner (live in /data/local/eink_persist/payloads):
 28dec5cd697b204f5cf7b2b9b1b30c651f3b731be3f34ba76c026a57068877d7  hwcomposer.mt6765.fs16_optionA.so
-257e6dd778c6670938cc82a6aadd07f3d83d867cbf84fb6d5f1f598f90f64b55  surfaceflinger.sf16_cont_only.bin
+817620e4641527c173b8c63206dfbf3568082d7ea5dcf3cc7c1b9d69acf528f2  surfaceflinger.sf16_cont_only_syncprop.bin
 f561c4393b8193e6d8eb40b93d221e11bb94c3a7e2e0ffaf86d3b56422660b0a  libimage_process.coldither_v3.so
+
+Superseded (archived in /data/local/eink_persist/payloads_old/):
+257e6dd778c6670938cc82a6aadd07f3d83d867cbf84fb6d5f1f598f90f64b55  surfaceflinger.sf16_cont_only.bin
 
 Earlier 2027-01-01 wClip/toe001 winner (superseded):
 7361e1e50e4b0079313a9abbb27b9ebe14c335a5e1d27d9a6ed044eb353fc8a5  surfaceflinger.fs16_nodu_b0_wclip_toe001.bin
